@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "id": "christmasparty",
+  "version": "${version}",
+  "name": "Christmas Party",
+  "description": "Christmas temali, maksimum 8 oyunculu party minigame modu. Build 1: multiplayer temeli ve lobi.",
+  "authors": ["Christmas Party Team"],
+  "license": "MIT",
+  "environment": "*",
+  "entrypoints": {
+    "main": ["dev.christmasparty.ChristmasParty"],
+    "client": ["dev.christmasparty.client.ChristmasPartyClient"]
+  },
+  "depends": {
+    "fabricloader": ">=0.15.0",
+    "minecraft": "~1.20.1",
+    "java": ">=17",
+    "fabric-api": "*"
+  },
+  "suggests": {
+    "voicechat": "*"
+  }
+}
