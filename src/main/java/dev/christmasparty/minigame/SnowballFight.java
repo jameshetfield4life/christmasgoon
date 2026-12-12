@@ -5,17 +5,15 @@ import dev.christmasparty.game.Round;
 import net.minecraft.entity.damage.DamageSource;
 import net.minecraft.entity.effect.StatusEffectInstance;
 import net.minecraft.entity.effect.StatusEffects;
-import net.minecraft.entity.projectile.thrown.SnowballEntity;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
-import net.minecraft.network.packet.s2c.play.EntityVelocityUpdateS2CPacket;
-import net.minecraft.particle.ParticleTypes;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.sound.SoundCategory;
 import net.minecraft.sound.SoundEvents;
 import net.minecraft.text.Text;
 import net.minecraft.util.Formatting;
+import net.minecraft.util.math.Box;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.GameMode;
 
@@ -32,15 +30,20 @@ import java.util.UUID;
  * Snowball Fight (FFA): kartopuyla rakiplerini arenadan ucuruma it. Her vurus, vurulan oyuncunun bir sonraki
  * itme gucunu artirir. Dusen/arena disina cikan elenir ve izleyici olur. Arena zamanla daralir. Son kalan kazanir.
  *
- * Vurus tespiti sunucudadir: kartopu hasari (0) ALLOW_DAMAGE kancasinda yakalanir, vanilla hasar iptal edilir ve
- * kendi itme hesabimiz uygulanir. Ileride takim modu icin {@code alive}/skor yapisi takim anahtarina genisletilebilir.
+ * Vurus tespiti {@link SnowballHits} ile sunucudadir (vanilla kartopu oyuncuya itme uygulamaz).
+ * Ileride takim modu icin {@code alive}/skor yapisi takim anahtarina genisletilebilir.
  */
 public final class SnowballFight implements Minigame {
     private static final int DURATION_TICKS = 150 * 20;
     private static final int MAX_SNOWBALLS = 16;
-    private static final int SHRINK_START = 35 * 20;
+    private static final int SHRINK_START = 30 * 20;
     private static final int SHRINK_STEP = 7 * 20;
     private static final int KILL_CREDIT_TICKS = 5 * 20;
+
+    // Itme: ilk vurusta ~2.5 blok, 10. vurusta ~5 blok. Cok abartili degil, her vurus hissedilir.
+    private static final double KB_BASE = 0.45;
+    private static final double KB_PER_HIT = 0.06;
+    private static final int KB_MAX_HITS = 9;
 
     private final SnowballArena arena = new SnowballArena();
     private final Set<UUID> alive = new LinkedHashSet<>();
@@ -91,12 +94,7 @@ public final class SnowballFight implements Minigame {
         ServerWorld w = round.world;
         arena.restore(w);
         arena.markDirty(w);
-        alive.clear();
-        eliminated.clear();
-        kills.clear();
-        hitsTaken.clear();
-        lastAttacker.clear();
-        lastAttackTick.clear();
+        resetState();
         nextShrinkTick = SHRINK_START;
 
         int i = 0;
@@ -124,16 +122,24 @@ public final class SnowballFight implements Minigame {
     }
 
     @Override
+    public void preTick(Round round) {
+        Box region = new Box(SnowballArena.AX - SnowballArena.R - 20, SnowballArena.AY - 10,
+                SnowballArena.AZ - SnowballArena.R - 20, SnowballArena.AX + SnowballArena.R + 20,
+                SnowballArena.AY + 60, SnowballArena.AZ + SnowballArena.R + 20);
+        SnowballHits.process(round, region, alive::contains, KB_BASE, KB_PER_HIT, KB_MAX_HITS, hitsTaken,
+                (attacker, victim) -> {
+                    lastAttacker.put(victim, attacker);
+                    lastAttackTick.put(victim, round.ticks);
+                });
+    }
+
+    @Override
     public void tick(Round round) {
         int t = round.ticks;
 
         for (UUID id : new ArrayList<>(alive)) {
             ServerPlayerEntity p = round.player(id);
-            if (p == null) {
-                eliminate(round, id);
-                continue;
-            }
-            if (!SnowballArena.contains(p)) {
+            if (p == null || !SnowballArena.contains(p)) {
                 eliminate(round, id);
                 continue;
             }
@@ -176,46 +182,9 @@ public final class SnowballFight implements Minigame {
         }
     }
 
+    /** Tum hasar iptal; itme {@link #preTick} icinde uygulanir. */
     @Override
     public boolean allowDamage(Round round, ServerPlayerEntity victim, DamageSource source, float amount) {
-        if (!(source.getSource() instanceof SnowballEntity ball)
-                || !(source.getAttacker() instanceof ServerPlayerEntity attacker)) {
-            return false;
-        }
-        UUID v = victim.getUuid();
-        UUID a = attacker.getUuid();
-        if (v.equals(a) || !alive.contains(v) || !alive.contains(a)) {
-            return false;
-        }
-
-        // Yatay itme yonu = kartopunun gidis yonu
-        Vec3d vel = ball.getVelocity();
-        double hx = vel.x;
-        double hz = vel.z;
-        double len = Math.sqrt(hx * hx + hz * hz);
-        if (len < 1.0E-4) {
-            hx = victim.getX() - attacker.getX();
-            hz = victim.getZ() - attacker.getZ();
-            len = Math.max(1.0E-4, Math.sqrt(hx * hx + hz * hz));
-        }
-        hx /= len;
-        hz /= len;
-
-        int hits = hitsTaken.merge(v, 1, Integer::sum);
-        double kb = 0.55 + 0.10 * Math.min(hits, 10);
-        victim.setVelocity(new Vec3d(hx * kb, 0.32, hz * kb));
-        victim.velocityModified = true;
-        victim.networkHandler.sendPacket(new EntityVelocityUpdateS2CPacket(victim));
-
-        lastAttacker.put(v, a);
-        lastAttackTick.put(v, round.ticks);
-
-        round.world.spawnParticles(ParticleTypes.SNOWFLAKE, victim.getX(), victim.getY() + 1.0, victim.getZ(),
-                14, 0.3, 0.4, 0.3, 0.06);
-        round.world.playSound(null, victim.getX(), victim.getY(), victim.getZ(), SoundEvents.BLOCK_SNOW_BREAK,
-                SoundCategory.PLAYERS, 1.2f, 1.0f);
-        victim.sendMessage(Text.literal("Vuruldun! İtme gücü: x" + hits).formatted(Formatting.RED), true);
-        attacker.sendMessage(Text.literal("Vurdun!").formatted(Formatting.GREEN), true);
         return false;
     }
 
@@ -274,6 +243,11 @@ public final class SnowballFight implements Minigame {
     }
 
     @Override
+    public String resultDetail(Round round, UUID player) {
+        return kills.getOrDefault(player, 0) + " kill";
+    }
+
+    @Override
     public List<Text> scoreboard(Round round) {
         List<Text> lines = new ArrayList<>();
         lines.add(Text.literal("Hayatta: " + alive.size() + "/" + round.participants().size())
@@ -300,6 +274,10 @@ public final class SnowballFight implements Minigame {
     @Override
     public void end(Round round) {
         arena.restore(round.world);
+        resetState();
+    }
+
+    private void resetState() {
         alive.clear();
         eliminated.clear();
         kills.clear();

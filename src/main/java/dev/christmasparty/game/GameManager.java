@@ -109,6 +109,7 @@ public final class GameManager {
         // Lobi surekli gece, mob yok, PvP acik (kartopu itmesi icin gerekli).
         server.getGameRules().get(GameRules.DO_DAYLIGHT_CYCLE).set(false, server);
         server.getGameRules().get(GameRules.DO_MOB_SPAWNING).set(false, server);
+        server.getGameRules().get(GameRules.DO_TILE_DROPS).set(false, server);
         server.setPvpEnabled(true);
         lobbyWorld.setTimeOfDay(18000);
         try {
@@ -281,6 +282,16 @@ public final class GameManager {
     }
 
     // ------------------------------------------------------------------ tick
+
+    /** Sunucu tick'inin basinda: minigame mermi/vurus tespiti. */
+    public void preTick() {
+        if (server == null || state != GameState.RUNNING || round == null) return;
+        try {
+            round.game.preTick(round);
+        } catch (Exception e) {
+            ChristmasParty.LOGGER.error("Minigame preTick hatası", e);
+        }
+    }
 
     public void tick() {
         if (server == null || lobbyWorld == null) return;
@@ -494,7 +505,9 @@ public final class GameManager {
             int pts = i < PLACE_POINTS.length ? PLACE_POINTS[i] : 1;
             sessionPoints.merge(id, pts, Integer::sum);
             sessionNames.put(id, round.name(id));
-            broadcastChat(Text.literal((i + 1) + ". " + round.name(id) + "  +" + pts + " puan")
+            String detail = round.game.resultDetail(round, id);
+            broadcastChat(Text.literal((i + 1) + ". " + round.name(id) + "  +" + pts + " puan"
+                    + (detail.isEmpty() ? "" : "  (" + detail + ")"))
                     .formatted(i == 0 ? Formatting.YELLOW : Formatting.GRAY));
         }
         broadcastChat(Text.literal("Sebep: " + reason).formatted(Formatting.DARK_GRAY));
@@ -672,7 +685,9 @@ public final class GameManager {
                     lines.add(Text.literal("Sonuçlar").formatted(Formatting.GOLD, Formatting.BOLD));
                     List<UUID> pl = round.placements();
                     for (int i = 0; i < pl.size() && i < 8; i++) {
-                        lines.add(Text.literal((i + 1) + ". " + round.name(pl.get(i)))
+                        String detail = round.game.resultDetail(round, pl.get(i));
+                        lines.add(Text.literal((i + 1) + ". " + round.name(pl.get(i))
+                                + (detail.isEmpty() ? "" : " " + detail))
                                 .formatted(i == 0 ? Formatting.YELLOW : Formatting.GRAY));
                     }
                 }

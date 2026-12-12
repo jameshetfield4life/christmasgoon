@@ -1,11 +1,11 @@
-# Christmas Party (Fabric 1.20.1) - Build 2
+# Christmas Party (Fabric 1.20.1) - Build 3
 
 Durum: GitHub Actions'ta derleniyor; oyunda test kullanici tarafindan yapiliyor.
 
 ## Derleme (yerel makine, JDK 17+ gerekir)
     gradle wrapper --gradle-version 8.8    # Gradle kuruluysa; ya da IntelliJ ile projeyi ac
     ./gradlew build
-JAR: build/libs/christmas-party-0.2.0-build2.jar  (-sources.jar'i kullanma)
+JAR: build/libs/christmas-party-0.3.0-build3.jar  (-sources.jar'i kullanma)
 
 ## Kurulum
 1. Minecraft 1.20.1 + Fabric Loader >= 0.15 + Fabric API 0.92.2+1.20.1
@@ -30,15 +30,30 @@ JAR: build/libs/christmas-party-0.2.0-build2.jar  (-sources.jar'i kullanma)
 - `/xmas start`: seri baslar. Her tur: sonraki oyun duyurulur -> 12 sn geri sayim -> round -> sonuc ekrani (10 sn)
   -> lobi -> uygun oyuncu varsa otomatik yeni oyun. `/xmas stop` seriyi bitirir.
 - `/xmas leave` / `join`: sonraki oyunlari izleyici olarak atla / geri katil. Gec baglanan geri sayimda dahil olur.
-- Rastgele secim: tum oyunlar bir kez oynanmadan havuz tekrar etmez, ayni oyun ust uste gelmez.
-  Build 2'de tek oyun var (Snowball Fight), bu yuzden tekrar kacinilmaz; Build 3'te ikinci oyun gelince devreye girer.
+- Rastgele secim: 3 oyun var (Snowball Fight, Christmas Spleef, Santa's Parkour). Tum oyunlar bir kez oynanmadan
+  havuz tekrar etmez, ayni oyun ust uste gelmez.
 - Snowball Fight: kartopu sag tik; her vurus vurulanin itilme gucunu arttirir; dusen/arena disina cikan elenir
   (izleyici olur); arena 35. saniyeden sonra daralir; son kalan kazanir; sure 150 sn. Puan: 1.=5, 2.=3, 3.=2, digerleri 1.
 - Dunyada ilk acilista lobi (0,220,0) ve arena (96,200,0) uretilir. Mod tum oyunculari lobiye alir ve envanterlerini
   temizler: ayri bir "party dunyasi" kullan.
 - Kaldirma: modu cikar, `/gamemode survival` ile oyun modunu duzelt, gerekirse `/gamerule doDaylightCycle true`.
 
+## Oyunlar
+- **Snowball Fight** (arena (96,200,0), yaricap 20): kartopu itmesi sunucuda hesaplanir; ilk vurus ~2.5 blok, vurus
+  sayisi arttikca guc artar. Arena 30. saniyeden sonra daralir. 150 sn.
+- **Christmas Spleef** (arena (200,200,0)): iki katman kar, etrafi yuksek duvarli "kar kuresi". Macera modunda
+  yalnizca kar kirilabilen demir kurek (Efficiency V, CanDestroy). Kartopu ile hafif itme. 45. saniyeden sonra zemin
+  cokmeye baslar. Alt katmandan da dusen elenir. 120 sn. Bloklar dusmez (doTileDrops kapatilir).
+- **Santa's Parkour** (baslangic (300,200,0), +x yonunde ~235 blok): Koy meydani -> catilar -> dev agaclar -> buz
+  magarasi -> kuzey isiklari -> Santa'nin atolyesi. 3 checkpoint; dusersen son checkpoint'e doner. Oyuncular birbirine
+  carpmaz. Ilk bitirenden sonra 40 sn. Sureler `config/christmasparty/parkour_records.txt` dosyasinda kalicidir.
+
 ## Changelog
+### 0.3.0-build3
+- Snowball Fight: arena buyutuldu (yaricap 14 -> 20, 12 siper, 4 cukur); kartopu itmesi duzeltildi (vanilla
+  kartopu oyuncuya 0 hasar verdigi icin hasar kancasi calismiyordu; artik sunucu kartopunun yolunu tarar).
+- Yeni: Christmas Spleef, Santa's Parkour (checkpoint, yaris, kalici bitis sureleri, carpismasiz takim).
+- Sonuc ekraninda oyuncu basina detay (kill / sure). Protokol 3.
 ### 0.2.0-build2
 - Round sistemi, otomatik seri, sonuc ekrani, oturum puan tablosu, join/leave, rastgele secici (yerelde test edildi).
 - Snowball Fight + kendi arenasi (yuzen Noel platformu, 4 ucurum cukuru, hediye siperleri, daralan arena).

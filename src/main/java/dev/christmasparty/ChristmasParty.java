@@ -52,6 +52,7 @@ public class ChristmasParty implements ModInitializer {
 
         ServerLifecycleEvents.SERVER_STARTED.register(game::onServerStarted);
         ServerLifecycleEvents.SERVER_STOPPING.register(game::onServerStopping);
+        ServerTickEvents.START_SERVER_TICK.register(server -> game.preTick());
         ServerTickEvents.END_SERVER_TICK.register(server -> game.tick());
 
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> game.onJoin(handler.getPlayer()));
@@ -64,6 +65,6 @@ public class ChristmasParty implements ModInitializer {
         CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) ->
                 XmasCommand.register(dispatcher));
 
-        LOGGER.info("Christmas Party yüklendi (Build 2: round sistemi ve Snowball Fight).");
+        LOGGER.info("Christmas Party yüklendi (Build 3: Snowball Fight, Christmas Spleef, Santa's Parkour).");
     }
 }

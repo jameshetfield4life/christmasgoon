@@ -15,7 +15,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * Snowball Fight arenasi: lobiden ayri, havada yuzen yuvarlak Noel platformu (yaricap 14).
+ * Snowball Fight arenasi: lobiden ayri, havada yuzen yuvarlak Noel platformu (yaricap 20).
  * Ortada siperli kar kalesi, hediye kutusu siperler, 4 bosluk (ucurum) cukuru ve acik kenarlar vardir.
  * Round boyunca dis halka halka yok olur (daralan arena); {@link #restore} her seyi geri getirir.
  *
@@ -26,14 +26,15 @@ public final class SnowballArena {
     public static final int AX = 96;
     public static final int AY = 200;
     public static final int AZ = 0;
-    public static final int R = 14;
-    public static final int MIN_R = 6;
+    public static final int R = 20;
+    public static final int MIN_R = 7;
     private static final int FLAGS = 2;
-    private static final int STRIPES = 64;
+    private static final int STRIPES = 96;
 
-    private static final int[][] HOLES = {{6, 6}, {-6, 6}, {6, -6}, {-6, -6}};
-    private static final int[][] CLUMPS = {{8, 3}, {8, -5}, {-9, 3}, {-9, -5}, {3, 8}, {-5, 8}, {3, -9}, {-5, -9}};
-    private static final int[][] TREES = {{9, 9}, {-9, 9}, {9, -9}, {-9, -9}};
+    private static final int[][] HOLES = {{9, 9}, {-9, 9}, {9, -9}, {-9, -9}};
+    private static final int[][] CLUMPS = {{12, 3}, {12, -5}, {-13, 3}, {-13, -5}, {3, 12}, {-5, 12}, {3, -13}, {-5, -13},
+            {8, 0}, {-9, -1}, {0, 8}, {-1, -9}};
+    private static final int[][] TREES = {{13, 13}, {-13, 13}, {13, -13}, {-13, -13}};
 
     private static final BlockState[] GIFT_COLORS = {
             Blocks.RED_CONCRETE.getDefaultState(), Blocks.GREEN_CONCRETE.getDefaultState(),
@@ -54,8 +55,8 @@ public final class SnowballArena {
     public static Vec3d spawn(int index) {
         int k = Math.floorMod(index, 8);
         double a = Math.toRadians(k * 45 + 22.5);
-        long ox = Math.round(11 * Math.cos(a));
-        long oz = Math.round(11 * Math.sin(a));
+        long ox = Math.round(16 * Math.cos(a));
+        long oz = Math.round(16 * Math.sin(a));
         return new Vec3d(AX + 0.5 + ox, AY + 1, AZ + 0.5 + oz);
     }
 
@@ -93,7 +94,8 @@ public final class SnowballArena {
         removed.clear();
         radius = R;
         if (w.getBlockState(new BlockPos(AX, AY - 3, AZ)).isOf(Blocks.BEDROCK)
-                && w.getBlockState(new BlockPos(AX, AY - 4, AZ)).isOf(Blocks.OBSIDIAN)) {
+                && w.getBlockState(new BlockPos(AX, AY - 4, AZ)).isOf(Blocks.OBSIDIAN)
+                && w.getBlockState(new BlockPos(AX, AY - 5, AZ)).isOf(Blocks.GOLD_BLOCK)) {
             return;
         }
         build(w);
@@ -217,10 +219,10 @@ public final class SnowballArena {
         }
 
         // 4) Merkez kale: 2 blok yuksek kar duvari, dort yonde gecit
-        for (int dx = -5; dx <= 5; dx++) {
-            for (int dz = -5; dz <= 5; dz++) {
+        for (int dx = -7; dx <= 7; dx++) {
+            for (int dz = -7; dz <= 7; dz++) {
                 int d2 = dx * dx + dz * dz;
-                if (d2 < 13 || d2 > 20) continue;
+                if (d2 < 25 || d2 > 36) continue;
                 if (Math.abs(dx) <= 1 || Math.abs(dz) <= 1) continue;
                 set(w, AX + dx, y + 1, AZ + dz, snow);
                 set(w, AX + dx, y + 2, AZ + dz, snow);
@@ -232,8 +234,8 @@ public final class SnowballArena {
         set(w, AX, y + 3, AZ, Blocks.CARVED_PUMPKIN.getDefaultState().with(CarvedPumpkinBlock.FACING, Direction.SOUTH));
         for (int sx = -1; sx <= 1; sx += 2) {
             for (int sz = -1; sz <= 1; sz += 2) {
-                int px = AX + sx * 2;
-                int pz = AZ + sz * 2;
+                int px = AX + sx * 3;
+                int pz = AZ + sz * 3;
                 set(w, px, y + 1, pz, red);
                 set(w, px, y + 2, pz, white);
                 set(w, px, y + 3, pz, red);
@@ -247,8 +249,8 @@ public final class SnowballArena {
             int cz = AZ + CLUMPS[i][1];
             for (int dx = 0; dx <= 1; dx++) {
                 for (int dz = 0; dz <= 1; dz++) {
-                    set(w, cx + dx, y + 1, cz + dz, GIFT_COLORS[i]);
-                    set(w, cx + dx, y + 2, cz + dz, GIFT_COLORS[i]);
+                    set(w, cx + dx, y + 1, cz + dz, GIFT_COLORS[i % GIFT_COLORS.length]);
+                    set(w, cx + dx, y + 2, cz + dz, GIFT_COLORS[i % GIFT_COLORS.length]);
                 }
             }
             set(w, cx, y + 3, cz, lantern);
@@ -284,12 +286,13 @@ public final class SnowballArena {
         // 7) Kenar fenerleri (8 nokta)
         for (int k = 0; k < 8; k++) {
             double a = Math.toRadians(k * 45 + 22.5);
-            int lx = AX + (int) Math.round(13.5 * Math.cos(a));
-            int lz = AZ + (int) Math.round(13.5 * Math.sin(a));
+            int lx = AX + (int) Math.round(19.5 * Math.cos(a));
+            int lz = AZ + (int) Math.round(19.5 * Math.sin(a));
             set(w, lx, y + 1, lz, lantern);
         }
 
         // 8) Temiz arena isareti en sona
+        set(w, AX, y - 5, AZ, Blocks.GOLD_BLOCK.getDefaultState());
         set(w, AX, y - 4, AZ, Blocks.OBSIDIAN.getDefaultState());
         set(w, AX, y - 3, AZ, Blocks.BEDROCK.getDefaultState());
     }

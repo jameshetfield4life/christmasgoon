@@ -1,6 +1,8 @@
 package dev.christmasparty.game;
 
+import dev.christmasparty.minigame.ChristmasSpleef;
 import dev.christmasparty.minigame.SnowballFight;
+import dev.christmasparty.minigame.parkour.SantasParkour;
 import net.minecraft.server.network.ServerPlayerEntity;
 
 import java.util.ArrayList;
@@ -15,6 +17,8 @@ public final class MinigameRegistry {
 
     static {
         register(new SnowballFight());
+        register(new ChristmasSpleef());
+        register(new SantasParkour());
     }
 
     private MinigameRegistry() {

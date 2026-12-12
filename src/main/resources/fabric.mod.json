@@ -3,7 +3,7 @@
   "id": "christmasparty",
   "version": "${version}",
   "name": "Christmas Party",
-  "description": "Christmas temali, maksimum 8 oyunculu party minigame modu. Build 2: round sistemi ve Snowball Fight. Hem sunucuda hem istemcide gerekli.",
+  "description": "Christmas temali, maksimum 8 oyunculu party minigame modu. Build 3: Snowball Fight, Christmas Spleef, Santa's Parkour. Hem sunucuda hem istemcide gerekli.",
   "authors": ["Christmas Party Team"],
   "license": "MIT",
   "environment": "*",

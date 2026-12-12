@@ -32,6 +32,15 @@ public interface Minigame {
     /** Round basliyor: oyunculari isinla, envanter ver, durumu sifirla. */
     void start(Round round);
 
+    /** Her tick'in BASINDA (varliklar hareket etmeden once) cagrilir; mermi/vurus tespiti icin. */
+    default void preTick(Round round) {
+    }
+
+    /** Sonuc ekraninda oyuncu adinin yanina yazilacak kisa detay (kill, sure...). */
+    default String resultDetail(Round round, UUID player) {
+        return "";
+    }
+
     /** Round sirasinda her tick. Bitis icin {@link Round#requestFinish(String)} cagrilir. */
     void tick(Round round);
 
