@@ -20,6 +20,7 @@ import net.minecraft.sound.SoundEvent;
 import net.minecraft.sound.SoundEvents;
 import net.minecraft.text.Text;
 import net.minecraft.util.Formatting;
+import net.minecraft.world.GameRules;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.GameMode;
 
@@ -62,6 +63,7 @@ public final class GameManager {
     private int ticksLeft;
     private int tickCounter;
     private int roundNumber;
+    private int minPlayers = ChristmasParty.MIN_PLAYERS;
     private String roundName = "";
     private final Set<UUID> participants = new LinkedHashSet<>();
 
@@ -80,6 +82,10 @@ public final class GameManager {
         this.participants.clear();
         this.lobbyWorld = server.getOverworld();
         this.bar = new ServerBossBar(Text.literal("Christmas Party"), BossBar.Color.RED, BossBar.Style.PROGRESS);
+        // Lobi surekli gece: gunduz dongusu ve mob spawn kapatilir (kaldirmak icin /gamerule ile geri acilir).
+        server.getGameRules().get(GameRules.DO_DAYLIGHT_CYCLE).set(false, server);
+        server.getGameRules().get(GameRules.DO_MOB_SPAWNING).set(false, server);
+        lobbyWorld.setTimeOfDay(18000);
         try {
             LobbyBuilder.ensureBuilt(lobbyWorld);
         } catch (Exception e) {
@@ -127,9 +133,9 @@ public final class GameManager {
         participants.remove(player.getUuid());
         bar.removePlayer(player);
 
-        if (state == GameState.COUNTDOWN && participants.size() < ChristmasParty.MIN_PLAYERS) {
+        if (state == GameState.COUNTDOWN && participants.size() < minPlayers) {
             abortCountdown("Yeterli oyuncu kalmadi, geri sayim iptal edildi.");
-        } else if (state == GameState.RUNNING && participants.size() < ChristmasParty.MIN_PLAYERS) {
+        } else if (state == GameState.RUNNING && participants.size() < minPlayers) {
             endRound("Yeterli oyuncu kalmadi");
         }
 
@@ -142,16 +148,17 @@ public final class GameManager {
 
     // ------------------------------------------------------------------ komutlar
 
-    public Result start() {
+    public Result start(boolean force) {
         if (server == null) return Result.fail("Sunucu hazir degil.");
         if (state != GameState.LOBBY) {
             return Result.fail("Zaten bir geri sayim veya round var (" + state.displayName() + ").");
         }
         List<ServerPlayerEntity> players = server.getPlayerManager().getPlayerList();
-        if (players.size() < ChristmasParty.MIN_PLAYERS) {
+        if (!force && players.size() < ChristmasParty.MIN_PLAYERS) {
             return Result.fail("En az " + ChristmasParty.MIN_PLAYERS + " oyuncu gerekli (" + players.size() + "/"
-                    + ChristmasParty.MIN_PLAYERS + ").");
+                    + ChristmasParty.MIN_PLAYERS + "). Tek basina denemek icin: /xmas start force");
         }
+        minPlayers = force ? 1 : ChristmasParty.MIN_PLAYERS;
         participants.clear();
         for (ServerPlayerEntity p : players) {
             participants.add(p.getUuid());
@@ -244,6 +251,10 @@ public final class GameManager {
     }
 
     private void secondly() {
+        long tod = lobbyWorld.getTimeOfDay() % 24000L;
+        if (tod < 13000L || tod > 23000L) {
+            lobbyWorld.setTimeOfDay(18000L);
+        }
         for (ServerPlayerEntity p : server.getPlayerManager().getPlayerList()) {
             if (LobbyBuilder.isInLobby(p)) {
                 p.getHungerManager().setFoodLevel(20);

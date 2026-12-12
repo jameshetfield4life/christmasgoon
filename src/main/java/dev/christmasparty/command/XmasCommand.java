@@ -9,7 +9,7 @@ import net.minecraft.text.Text;
 import net.minecraft.util.Formatting;
 
 /**
- * /xmas start | stop | status | lobby
+ * /xmas start [force] | stop | status | lobby
  * Komutlar bilerek izin seviyesi gerektirmez: LAN'da cheat acik olmayan ev sahibi de oynatabilsin.
  */
 public final class XmasCommand {
@@ -19,7 +19,9 @@ public final class XmasCommand {
     public static void register(CommandDispatcher<ServerCommandSource> dispatcher) {
         dispatcher.register(CommandManager.literal("xmas")
                 .then(CommandManager.literal("start")
-                        .executes(ctx -> respond(ctx, GameManager.get().start())))
+                        .executes(ctx -> respond(ctx, GameManager.get().start(false)))
+                        .then(CommandManager.literal("force")
+                                .executes(ctx -> respond(ctx, GameManager.get().start(true)))))
                 .then(CommandManager.literal("stop")
                         .executes(ctx -> respond(ctx, GameManager.get().stop())))
                 .then(CommandManager.literal("status")
