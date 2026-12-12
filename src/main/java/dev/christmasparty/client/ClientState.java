@@ -1,6 +1,9 @@
 package dev.christmasparty.client;
 
 import dev.christmasparty.game.GameState;
+import net.minecraft.text.Text;
+
+import java.util.List;
 
 /** Istemci tarafinda sunucudan gelen son durum. Yalnizca render/istemci thread'inde okunur ve yazilir. */
 public final class ClientState {
@@ -11,7 +14,8 @@ public final class ClientState {
     public static int participants;
     public static boolean isParticipant;
     public static int secondsLeft;
-    public static String roundName = "";
+    public static String gameName = "";
+    public static List<Text> lines = List.of();
 
     private ClientState() {
     }
@@ -24,6 +28,7 @@ public final class ClientState {
         participants = 0;
         isParticipant = false;
         secondsLeft = 0;
-        roundName = "";
+        gameName = "";
+        lines = List.of();
     }
 }

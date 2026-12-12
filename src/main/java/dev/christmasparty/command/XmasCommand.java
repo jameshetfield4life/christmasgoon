@@ -9,7 +9,7 @@ import net.minecraft.text.Text;
 import net.minecraft.util.Formatting;
 
 /**
- * /xmas start [force] | stop | status | lobby
+ * /xmas start [force] | stop | status | join | leave | lobby
  * Komutlar bilerek izin seviyesi gerektirmez: LAN'da cheat acik olmayan ev sahibi de oynatabilsin.
  */
 public final class XmasCommand {
@@ -30,6 +30,12 @@ public final class XmasCommand {
                             ctx.getSource().sendFeedback(() -> Text.literal(s).formatted(Formatting.AQUA), false);
                             return 1;
                         }))
+                .then(CommandManager.literal("join")
+                        .executes(ctx -> respond(ctx,
+                                GameManager.get().join(ctx.getSource().getPlayerOrThrow()))))
+                .then(CommandManager.literal("leave")
+                        .executes(ctx -> respond(ctx,
+                                GameManager.get().leave(ctx.getSource().getPlayerOrThrow()))))
                 .then(CommandManager.literal("lobby")
                         .executes(ctx -> respond(ctx,
                                 GameManager.get().returnPlayerToLobby(ctx.getSource().getPlayerOrThrow())))));

@@ -7,11 +7,14 @@ import net.fabricmc.fabric.api.networking.v1.PacketByteBufs;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.entity.boss.BossBar;
 import net.minecraft.entity.boss.ServerBossBar;
+import net.minecraft.entity.damage.DamageSource;
 import net.minecraft.network.PacketByteBuf;
+import net.minecraft.network.packet.s2c.play.PlaySoundS2CPacket;
 import net.minecraft.network.packet.s2c.play.SubtitleS2CPacket;
 import net.minecraft.network.packet.s2c.play.TitleFadeS2CPacket;
 import net.minecraft.network.packet.s2c.play.TitleS2CPacket;
 import net.minecraft.particle.ParticleTypes;
+import net.minecraft.registry.entry.RegistryEntry;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;
@@ -20,24 +23,32 @@ import net.minecraft.sound.SoundEvent;
 import net.minecraft.sound.SoundEvents;
 import net.minecraft.text.Text;
 import net.minecraft.util.Formatting;
-import net.minecraft.world.GameRules;
+import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.GameMode;
+import net.minecraft.world.GameRules;
 
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Random;
 import java.util.Set;
 import java.util.UUID;
 
 /**
  * Sunucu tarafli (server-authoritative) oyun yoneticisi. Tum durum gecisleri burada, sunucu thread'inde olur.
- * Build 1'de gercek minigame yoktur: round altyapisi (geri sayim, teleport, sure, bitis, lobiye donus)
- * "Altyapi Test Round'u" ile dogrulanir.
+ *
+ * Akis: /xmas start -> SERI baslar. Her tur: COUNTDOWN (sonraki oyun duyurulur) -> RUNNING (minigame) ->
+ * ENDING (sonuc ekrani) -> lobiye donus -> uygun oyuncu varsa otomatik yeni COUNTDOWN. /xmas stop seriyi bitirir.
  */
 public final class GameManager {
-    public static final int COUNTDOWN_SECONDS = 10;
-    public static final int ROUND_SECONDS = 45;
-    public static final int ENDING_SECONDS = 6;
+    public static final int COUNTDOWN_SECONDS = 12;
+    public static final int ENDING_SECONDS = 10;
+    private static final int[] PLACE_POINTS = {5, 3, 2};
 
     private static final GameManager INSTANCE = new GameManager();
 
@@ -63,9 +74,16 @@ public final class GameManager {
     private int ticksLeft;
     private int tickCounter;
     private int roundNumber;
-    private int minPlayers = ChristmasParty.MIN_PLAYERS;
-    private String roundName = "";
+    private int minRequired = ChristmasParty.MIN_PLAYERS;
+    private boolean series;
+    private boolean syncRequested;
+    private Minigame nextGame;
+    private Round round;
     private final Set<UUID> participants = new LinkedHashSet<>();
+    private final Set<UUID> sitOut = new HashSet<>();
+    private final GameSelector selector = new GameSelector(new Random());
+    private final Map<UUID, Integer> sessionPoints = new HashMap<>();
+    private final Map<UUID, String> sessionNames = new HashMap<>();
 
     private GameManager() {
     }
@@ -78,26 +96,48 @@ public final class GameManager {
         this.ticksLeft = 0;
         this.tickCounter = 0;
         this.roundNumber = 0;
-        this.roundName = "";
+        this.series = false;
+        this.nextGame = null;
+        this.round = null;
         this.participants.clear();
+        this.sitOut.clear();
+        this.sessionPoints.clear();
+        this.sessionNames.clear();
         this.lobbyWorld = server.getOverworld();
         this.bar = new ServerBossBar(Text.literal("Christmas Party"), BossBar.Color.RED, BossBar.Style.PROGRESS);
-        // Lobi surekli gece: gunduz dongusu ve mob spawn kapatilir (kaldirmak icin /gamerule ile geri acilir).
+
+        // Lobi surekli gece, mob yok, PvP acik (kartopu itmesi icin gerekli).
         server.getGameRules().get(GameRules.DO_DAYLIGHT_CYCLE).set(false, server);
         server.getGameRules().get(GameRules.DO_MOB_SPAWNING).set(false, server);
+        server.setPvpEnabled(true);
         lobbyWorld.setTimeOfDay(18000);
         try {
             LobbyBuilder.ensureBuilt(lobbyWorld);
         } catch (Exception e) {
             ChristmasParty.LOGGER.error("Lobi uretilemedi", e);
         }
+        for (Minigame g : MinigameRegistry.all()) {
+            try {
+                g.prepare(lobbyWorld);
+            } catch (Exception e) {
+                ChristmasParty.LOGGER.error("Minigame hazirlanamadi: " + g.id(), e);
+            }
+        }
     }
 
     public void onServerStopping(MinecraftServer server) {
+        if (round != null) {
+            try {
+                round.game.end(round);
+            } catch (Exception e) {
+                ChristmasParty.LOGGER.error("Round temizlenemedi", e);
+            }
+        }
         if (bar != null) {
             bar.clearPlayers();
         }
         participants.clear();
+        round = null;
         this.server = null;
         this.lobbyWorld = null;
     }
@@ -114,96 +154,130 @@ public final class GameManager {
         }
 
         bar.addPlayer(player);
+        sessionNames.put(player.getUuid(), player.getName().getString());
         sendToLobby(player, server.getPlayerManager().getPlayerList().indexOf(player));
 
-        if (state == GameState.LOBBY) {
-            player.sendMessage(Text.literal("Christmas Party lobisine hos geldin! Baslatmak icin /xmas start")
+        if (state == GameState.COUNTDOWN && !sitOut.contains(player.getUuid())
+                && participants.size() < nextGame.maxPlayers()) {
+            participants.add(player.getUuid());
+            player.sendMessage(Text.literal("Sıradaki oyuna dahil oldun: " + nextGame.displayName())
                     .formatted(Formatting.GREEN), false);
-        } else {
-            player.sendMessage(Text.literal("Bir round devam ediyor, bitmesini bekle. Sonraki round'a dahil olacaksin.")
+        } else if (state == GameState.RUNNING || state == GameState.ENDING) {
+            player.sendMessage(Text.literal("Bir round devam ediyor. Bitince sıradaki oyuna otomatik dahil olacaksın.")
                     .formatted(Formatting.YELLOW), false);
+        } else {
+            player.sendMessage(Text.literal("Christmas Party lobisine hoş geldin! Başlatmak için /xmas start")
+                    .formatted(Formatting.GREEN), false);
         }
-        broadcastSync();
-        updateBar();
+        requestSync();
     }
 
     public void onDisconnect(ServerPlayerEntity player) {
         if (server == null) return;
+        UUID id = player.getUuid();
 
-        participants.remove(player.getUuid());
+        participants.remove(id);
+        sitOut.remove(id);
         bar.removePlayer(player);
 
-        if (state == GameState.COUNTDOWN && participants.size() < minPlayers) {
-            abortCountdown("Yeterli oyuncu kalmadi, geri sayim iptal edildi.");
-        } else if (state == GameState.RUNNING && participants.size() < minPlayers) {
-            endRound("Yeterli oyuncu kalmadi");
+        if (round != null && round.isParticipant(id) && state == GameState.RUNNING) {
+            try {
+                round.game.onPlayerLeave(round, id);
+            } catch (Exception e) {
+                ChristmasParty.LOGGER.error("onPlayerLeave hatasi", e);
+            }
         }
-
         // Oyuncu listesinden cikarilmasi bu olaydan sonra gerceklestigi icin senkronu bir sonraki isleme birak.
-        server.execute(() -> {
-            broadcastSync();
-            updateBar();
-        });
+        server.execute(this::requestSync);
     }
 
     // ------------------------------------------------------------------ komutlar
 
     public Result start(boolean force) {
-        if (server == null) return Result.fail("Sunucu hazir degil.");
+        if (server == null) return Result.fail("Sunucu hazır değil.");
         if (state != GameState.LOBBY) {
-            return Result.fail("Zaten bir geri sayim veya round var (" + state.displayName() + ").");
+            return Result.fail("Zaten bir seri çalışıyor (" + state.displayName() + "). Durdurmak için /xmas stop");
         }
-        List<ServerPlayerEntity> players = server.getPlayerManager().getPlayerList();
-        if (!force && players.size() < ChristmasParty.MIN_PLAYERS) {
-            return Result.fail("En az " + ChristmasParty.MIN_PLAYERS + " oyuncu gerekli (" + players.size() + "/"
-                    + ChristmasParty.MIN_PLAYERS + "). Tek basina denemek icin: /xmas start force");
+        int eligible = countEligible();
+        if (!force && eligible < ChristmasParty.MIN_PLAYERS) {
+            return Result.fail("En az " + ChristmasParty.MIN_PLAYERS + " oyuncu gerekli (" + eligible + "/"
+                    + ChristmasParty.MIN_PLAYERS + "). Tek başına denemek için: /xmas start force");
         }
-        minPlayers = force ? 1 : ChristmasParty.MIN_PLAYERS;
-        participants.clear();
-        for (ServerPlayerEntity p : players) {
-            participants.add(p.getUuid());
+        if (eligible < 1) return Result.fail("Katılabilecek oyuncu yok (/xmas join).");
+        minRequired = force ? 1 : ChristmasParty.MIN_PLAYERS;
+        series = true;
+        if (!beginCountdown()) {
+            series = false;
+            return Result.fail("Bu oyuncu sayısına uygun minigame yok.");
         }
-        roundNumber++;
-        roundName = "Altyapi Test Round'u #" + roundNumber;
-        state = GameState.COUNTDOWN;
-        ticksLeft = COUNTDOWN_SECONDS * 20;
-        broadcastChat(Text.literal("Round " + COUNTDOWN_SECONDS + " saniye icinde basliyor! (" + participants.size()
-                + " oyuncu)").formatted(Formatting.GOLD));
-        broadcastSync();
-        updateBar();
-        return Result.ok("Geri sayim basladi.");
+        return Result.ok("Seri başladı: oyunlar art arda otomatik gelecek. Durdurmak için /xmas stop");
     }
 
     public Result stop() {
-        if (server == null) return Result.fail("Sunucu hazir degil.");
-        if (state == GameState.COUNTDOWN) {
-            abortCountdown("Geri sayim iptal edildi.");
-            return Result.ok("Geri sayim iptal edildi.");
+        if (server == null) return Result.fail("Sunucu hazır değil.");
+        switch (state) {
+            case COUNTDOWN -> {
+                abortSeries("Seri iptal edildi.");
+                return Result.ok("Geri sayım iptal edildi.");
+            }
+            case RUNNING -> {
+                series = false;
+                round.requestFinish("Round komutla bitirildi");
+                endRound("Round komutla bitirildi");
+                return Result.ok("Round bitirildi, seri durduruldu.");
+            }
+            case ENDING -> {
+                series = false;
+                return Result.ok("Seri durduruldu; sonuç ekranından sonra lobide kalınacak.");
+            }
+            default -> {
+                return Result.fail("Durdurulacak bir seri yok.");
+            }
         }
-        if (state == GameState.RUNNING) {
-            endRound("Round komutla bitirildi");
-            return Result.ok("Round bitirildi.");
+    }
+
+    public Result join(ServerPlayerEntity player) {
+        if (server == null) return Result.fail("Sunucu hazır değil.");
+        sitOut.remove(player.getUuid());
+        if (state == GameState.COUNTDOWN && participants.size() < nextGame.maxPlayers()) {
+            participants.add(player.getUuid());
         }
-        return Result.fail("Durdurulacak bir geri sayim veya round yok.");
+        requestSync();
+        return Result.ok("Oyunlara katılıyorsun.");
+    }
+
+    public Result leave(ServerPlayerEntity player) {
+        if (server == null) return Result.fail("Sunucu hazır değil.");
+        if (round != null && round.isParticipant(player.getUuid())
+                && (state == GameState.RUNNING || state == GameState.ENDING)) {
+            return Result.fail("Round sırasında ayrılamazsın.");
+        }
+        sitOut.add(player.getUuid());
+        participants.remove(player.getUuid());
+        requestSync();
+        return Result.ok("Oyunları izleyici olarak atlıyorsun. Geri dönmek için /xmas join");
     }
 
     public String status() {
         int online = server == null ? 0 : server.getPlayerManager().getPlayerList().size();
-        String s = "Durum: " + state.displayName() + " | Oyuncu: " + online + "/" + ChristmasParty.MAX_PLAYERS;
+        String s = "Durum: " + state.displayName() + " | Oyuncu: " + online + "/" + ChristmasParty.MAX_PLAYERS
+                + " | Seri: " + (series ? "açık" : "kapalı");
+        if (nextGame != null) s += " | Oyun: " + nextGame.displayName();
         if (state != GameState.LOBBY) {
-            s += " | Katilimci: " + participants.size() + " | Kalan: " + secondsLeft() + "s | " + roundName;
+            s += " | Katılımcı: " + currentParticipantCount() + " | Kalan: " + secondsLeft() + "s";
         }
         return s;
     }
 
     /** /xmas lobby: oyuncuyu lobiye alir. Aktif round'daki katilimcilar icin engellenir. */
     public Result returnPlayerToLobby(ServerPlayerEntity player) {
-        if (server == null) return Result.fail("Sunucu hazir degil.");
-        if (participants.contains(player.getUuid()) && state != GameState.LOBBY) {
-            return Result.fail("Round sirasinda lobiye donemezsin.");
+        if (server == null) return Result.fail("Sunucu hazır değil.");
+        if (round != null && round.isParticipant(player.getUuid())
+                && (state == GameState.RUNNING || state == GameState.ENDING)) {
+            return Result.fail("Round sırasında lobiye dönemezsin.");
         }
         sendToLobby(player, server.getPlayerManager().getPlayerList().indexOf(player));
-        return Result.ok("Lobiye isinlandin.");
+        return Result.ok("Lobiye ışınlandın.");
     }
 
     // ------------------------------------------------------------------ tick
@@ -214,12 +288,7 @@ public final class GameManager {
 
         switch (state) {
             case COUNTDOWN -> tickCountdown();
-            case RUNNING -> {
-                ticksLeft--;
-                if (ticksLeft <= 0) {
-                    endRound("Sure doldu");
-                }
-            }
+            case RUNNING -> tickRunning();
             case ENDING -> {
                 ticksLeft--;
                 if (ticksLeft <= 0) {
@@ -233,20 +302,49 @@ public final class GameManager {
         if (tickCounter % 5 == 0) guardPlayers();
         if (tickCounter % 10 == 0) ambientEffects();
         if (tickCounter % 20 == 0) secondly();
+        if (syncRequested) {
+            syncRequested = false;
+            broadcastSync();
+            updateBar();
+        }
     }
 
     private void tickCountdown() {
+        int online = 0;
+        for (UUID id : participants) {
+            if (server.getPlayerManager().getPlayer(id) != null) online++;
+        }
+        if (online < minRequired) {
+            abortSeries("Yeterli oyuncu kalmadı, geri sayım iptal edildi.");
+            return;
+        }
         ticksLeft--;
         if (ticksLeft > 0 && ticksLeft % 20 == 0) {
             int s = ticksLeft / 20;
             if (s <= 5) {
                 broadcastTitle(Text.literal(String.valueOf(s)).formatted(Formatting.GOLD, Formatting.BOLD),
-                        Text.literal("Hazir ol!").formatted(Formatting.YELLOW));
+                        Text.literal(nextGame.displayName()).formatted(Formatting.YELLOW));
                 playLobbySound(SoundEvents.BLOCK_NOTE_BLOCK_HAT.value(), 1.0f);
             }
         }
         if (ticksLeft <= 0) {
             beginRound();
+        }
+    }
+
+    private void tickRunning() {
+        round.ticks++;
+        try {
+            round.game.tick(round);
+        } catch (Exception e) {
+            ChristmasParty.LOGGER.error("Minigame tick hatası, round bitiriliyor", e);
+            round.requestFinish("Beklenmeyen hata");
+        }
+        ticksLeft--;
+        if (round.finishRequested()) {
+            endRound(round.finishReason());
+        } else if (ticksLeft <= 0) {
+            endRound("Süre doldu");
         }
     }
 
@@ -265,7 +363,6 @@ public final class GameManager {
     }
 
     private void ambientEffects() {
-        // Kar yagisi ve agac tepesinde parlama. Parcacik paketleri yalnizca yakin oyunculara gider.
         for (ServerPlayerEntity p : server.getPlayerManager().getPlayerList()) {
             if (!LobbyBuilder.isInLobby(p)) continue;
             lobbyWorld.spawnParticles(ParticleTypes.SNOWFLAKE, p.getX(), p.getY() + 5, p.getZ(), 20, 7, 2, 7, 0.02);
@@ -273,82 +370,193 @@ public final class GameManager {
         lobbyWorld.spawnParticles(ParticleTypes.END_ROD,
                 LobbyBuilder.CENTER.getX() + 0.5, LobbyBuilder.FLOOR_Y + 17, LobbyBuilder.CENTER.getZ() + 0.5,
                 3, 0.3, 0.3, 0.3, 0.01);
+
+        // Kazanan icin havai fisek/parilti
+        if (state == GameState.ENDING && round != null && !round.placements().isEmpty()) {
+            ServerPlayerEntity winner = round.player(round.placements().get(0));
+            if (winner != null) {
+                lobbyWorld.spawnParticles(ParticleTypes.FIREWORK, winner.getX(), winner.getY() + 2.2, winner.getZ(),
+                        25, 0.6, 0.6, 0.6, 0.15);
+                lobbyWorld.spawnParticles(ParticleTypes.HAPPY_VILLAGER, winner.getX(), winner.getY() + 1, winner.getZ(),
+                        8, 0.5, 0.8, 0.5, 0.0);
+            }
+        }
     }
 
     private void guardPlayers() {
         for (ServerPlayerEntity p : server.getPlayerManager().getPlayerList()) {
             boolean inLobby = LobbyBuilder.isInLobby(p);
-            // Lobi alani icinde bosluga dusen herkesi kurtar.
-            if (inLobby && p.getY() < LobbyBuilder.FLOOR_Y - 3) {
-                sendToLobby(p, server.getPlayerManager().getPlayerList().indexOf(p));
+            int idx = server.getPlayerManager().getPlayerList().indexOf(p);
+            boolean inRound = round != null && round.isParticipant(p.getUuid())
+                    && (state == GameState.RUNNING || state == GameState.ENDING);
+
+            if (inLobby) {
+                // Lobi alani icinde bosluga dusen herkesi kurtar.
+                if (p.getY() < LobbyBuilder.FLOOR_Y - 3) {
+                    sendToLobby(p, idx);
+                } else if (inRound) {
+                    sendToLobby(p, idx); // round katilimcisi lobiye kacmis olamaz (olduysa oyun zaten eler)
+                }
                 continue;
             }
-            // Round katilimcilari yanlis yere gitmesin.
-            if (!inLobby && participants.contains(p.getUuid()) && state != GameState.LOBBY) {
-                sendToLobby(p, server.getPlayerManager().getPlayerList().indexOf(p));
+            if (inRound) {
+                continue; // arena icindeki kontrol minigame'in isi
+            }
+            // Katilimci olmayan veya geri sayimdaki biri arenada/baska yerde ise lobiye al.
+            boolean inAnyArena = MinigameRegistry.anyContains(p);
+            if (inAnyArena || participants.contains(p.getUuid())) {
+                sendToLobby(p, idx);
             }
         }
     }
 
     // ------------------------------------------------------------------ durum gecisleri
 
-    private void beginRound() {
-        state = GameState.RUNNING;
-        ticksLeft = ROUND_SECONDS * 20;
-
-        int i = 0;
-        for (ServerPlayerEntity p : participantPlayers()) {
-            sendToLobby(p, i++);
+    /** Sonraki oyunu secer ve geri sayimi baslatir. Uygun oyun yoksa false. */
+    private boolean beginCountdown() {
+        participants.clear();
+        for (ServerPlayerEntity p : server.getPlayerManager().getPlayerList()) {
+            if (!sitOut.contains(p.getUuid())) {
+                participants.add(p.getUuid());
+            }
         }
-        broadcastTitle(Text.literal("BASLA!").formatted(Formatting.GREEN, Formatting.BOLD),
-                Text.literal(roundName).formatted(Formatting.YELLOW));
-        playLobbySound(SoundEvents.ENTITY_PLAYER_LEVELUP, 1.0f);
-        broadcastChat(Text.literal("Build 1: bu round yalnizca altyapi testidir (oyun mekanigi yok). "
-                + ROUND_SECONDS + " sn sonra veya /xmas stop ile biter.").formatted(Formatting.GRAY));
-        broadcastSync();
-        updateBar();
+        String id = selector.next(MinigameRegistry.eligibleIds(participants.size(), minRequired));
+        if (id == null) {
+            participants.clear();
+            return false;
+        }
+        nextGame = MinigameRegistry.get(id);
+        state = GameState.COUNTDOWN;
+        ticksLeft = COUNTDOWN_SECONDS * 20;
+
+        broadcastChat(Text.literal("Sıradaki minigame: ").formatted(Formatting.GOLD)
+                .append(Text.literal(nextGame.displayName()).formatted(Formatting.YELLOW, Formatting.BOLD)));
+        broadcastChat(Text.literal(nextGame.description()).formatted(Formatting.GRAY));
+        broadcastChat(Text.literal(COUNTDOWN_SECONDS + " saniye içinde başlıyor! (" + participants.size() + " oyuncu)")
+                .formatted(Formatting.GOLD));
+        broadcastTitle(Text.literal(nextGame.displayName()).formatted(Formatting.RED, Formatting.BOLD),
+                Text.literal("Sıradaki oyun").formatted(Formatting.YELLOW));
+        playLobbySound(SoundEvents.BLOCK_NOTE_BLOCK_BELL.value(), 1.2f);
+        requestSync();
+        return true;
+    }
+
+    private void beginRound() {
+        List<ServerPlayerEntity> players = new ArrayList<>();
+        for (UUID id : participants) {
+            ServerPlayerEntity p = server.getPlayerManager().getPlayer(id);
+            if (p != null) players.add(p);
+        }
+        if (players.size() < minRequired) {
+            abortSeries("Yeterli oyuncu yok, seri durduruldu.");
+            return;
+        }
+        round = new Round(server, lobbyWorld, nextGame, players);
+        roundNumber++;
+        state = GameState.RUNNING;
+        ticksLeft = nextGame.durationTicks();
+        try {
+            nextGame.start(round);
+        } catch (Exception e) {
+            ChristmasParty.LOGGER.error("Minigame başlatılamadı", e);
+            round.requestFinish("Başlatma hatası");
+        }
+        broadcastTitle(Text.literal("BAŞLA!").formatted(Formatting.GREEN, Formatting.BOLD),
+                Text.literal(nextGame.displayName()).formatted(Formatting.YELLOW));
+        requestSync();
     }
 
     private void endRound(String reason) {
+        if (state != GameState.RUNNING || round == null) return;
         state = GameState.ENDING;
         ticksLeft = ENDING_SECONDS * 20;
-        broadcastTitle(Text.literal("Round bitti").formatted(Formatting.RED, Formatting.BOLD),
+
+        List<UUID> placements;
+        try {
+            placements = round.game.placements(round);
+        } catch (Exception e) {
+            ChristmasParty.LOGGER.error("Sıralama hesaplanamadı", e);
+            placements = new ArrayList<>(round.participants());
+        }
+        round.setPlacements(placements);
+
+        String winnerName = placements.isEmpty() ? "-" : round.name(placements.get(0));
+        boolean multi = round.participants().size() > 1;
+        broadcastTitle(Text.literal(multi ? "Kazanan: " + winnerName : "Round bitti")
+                        .formatted(Formatting.GOLD, Formatting.BOLD),
                 Text.literal(reason).formatted(Formatting.YELLOW));
         playLobbySound(SoundEvents.UI_TOAST_CHALLENGE_COMPLETE, 1.0f);
-        broadcastChat(Text.literal("--- " + roundName + " sonuc ---").formatted(Formatting.GOLD));
-        broadcastChat(Text.literal("Sebep: " + reason + " | Katilimci: " + participants.size())
-                .formatted(Formatting.YELLOW));
-        broadcastChat(Text.literal("Kazanan: yok (Build 1'de skor/mekanik yok). " + ENDING_SECONDS
-                + " sn sonra lobiye donuluyor.").formatted(Formatting.GRAY));
-        broadcastSync();
-        updateBar();
+
+        broadcastChat(Text.literal("===== " + round.game.displayName() + " sonuçları =====")
+                .formatted(Formatting.GOLD, Formatting.BOLD));
+        for (int i = 0; i < placements.size(); i++) {
+            UUID id = placements.get(i);
+            int pts = i < PLACE_POINTS.length ? PLACE_POINTS[i] : 1;
+            sessionPoints.merge(id, pts, Integer::sum);
+            sessionNames.put(id, round.name(id));
+            broadcastChat(Text.literal((i + 1) + ". " + round.name(id) + "  +" + pts + " puan")
+                    .formatted(i == 0 ? Formatting.YELLOW : Formatting.GRAY));
+        }
+        broadcastChat(Text.literal("Sebep: " + reason).formatted(Formatting.DARK_GRAY));
+        requestSync();
     }
 
     private void returnToLobby() {
+        Round finished = round;
         int i = 0;
         for (ServerPlayerEntity p : server.getPlayerManager().getPlayerList()) {
             sendToLobby(p, i++);
         }
+        if (finished != null) {
+            try {
+                finished.game.end(finished);
+            } catch (Exception e) {
+                ChristmasParty.LOGGER.error("Arena sıfırlanamadı", e);
+            }
+        }
+        round = null;
         participants.clear();
-        state = GameState.LOBBY;
         ticksLeft = 0;
-        roundName = "";
-        broadcastChat(Text.literal("Lobidesiniz. Yeni round icin /xmas start").formatted(Formatting.GREEN));
-        broadcastSync();
-        updateBar();
+
+        if (series && countEligible() >= minRequired) {
+            broadcastChat(Text.literal("Lobiye dönüldü. Sıradaki oyun hazırlanıyor...").formatted(Formatting.GREEN));
+            if (beginCountdown()) {
+                return;
+            }
+        }
+        boolean wasSeries = series;
+        series = false;
+        nextGame = null;
+        state = GameState.LOBBY;
+        broadcastChat(Text.literal(wasSeries
+                ? "Seri bitti: yeterli oyuncu yok. Yeni seri için /xmas start"
+                : "Lobidesiniz. Yeni seri için /xmas start").formatted(Formatting.GREEN));
+        requestSync();
     }
 
-    private void abortCountdown(String message) {
+    private void abortSeries(String message) {
+        series = false;
         participants.clear();
+        nextGame = null;
         state = GameState.LOBBY;
         ticksLeft = 0;
-        roundName = "";
         broadcastChat(Text.literal(message).formatted(Formatting.RED));
-        broadcastSync();
-        updateBar();
+        requestSync();
     }
 
     // ------------------------------------------------------------------ yardimcilar
+
+    private int countEligible() {
+        int n = 0;
+        for (ServerPlayerEntity p : server.getPlayerManager().getPlayerList()) {
+            if (!sitOut.contains(p.getUuid())) n++;
+        }
+        return n;
+    }
+
+    private int currentParticipantCount() {
+        return round != null ? round.participants().size() : participants.size();
+    }
 
     private void sendToLobby(ServerPlayerEntity player, int spawnIndex) {
         int idx = Math.max(0, spawnIndex);
@@ -362,23 +570,35 @@ public final class GameManager {
         player.getHungerManager().setFoodLevel(20);
         player.extinguish();
         player.fallDistance = 0;
+        player.setVelocity(Vec3d.ZERO);
         player.teleport(lobbyWorld, pos.x, pos.y, pos.z, yaw, 0f);
-        player.setSpawnPoint(lobbyWorld.getRegistryKey(), net.minecraft.util.math.BlockPos.ofFloored(pos), yaw, true, false);
-    }
-
-    private List<ServerPlayerEntity> participantPlayers() {
-        return server.getPlayerManager().getPlayerList().stream()
-                .filter(p -> participants.contains(p.getUuid()))
-                .toList();
+        player.setSpawnPoint(lobbyWorld.getRegistryKey(), BlockPos.ofFloored(pos), yaw, true, false);
     }
 
     private int secondsLeft() {
         return Math.max(0, (ticksLeft + 19) / 20);
     }
 
-    /** Lobi alanindaki oyuncularin hasar almasini engeller. */
-    public boolean shouldBlockDamage(ServerPlayerEntity player) {
-        return server != null && LobbyBuilder.isInLobby(player);
+    /**
+     * Hasar iptal edilmeli mi? Lobide, arenalarda ve tum katilimcilar icin evet (gerekirse minigame ozel
+     * mekanigini burada uygular). Bu alanlarin disindaki oyuncular vanilla davranir (ornegin bosluga dusen).
+     */
+    public boolean blockDamage(ServerPlayerEntity player, DamageSource source, float amount) {
+        if (server == null) return false;
+        boolean participant = round != null && round.isParticipant(player.getUuid());
+        if (participant && state == GameState.RUNNING) {
+            try {
+                round.game.allowDamage(round, player, source, amount);
+            } catch (Exception e) {
+                ChristmasParty.LOGGER.error("allowDamage hatası", e);
+            }
+            return true;
+        }
+        return participant || LobbyBuilder.isInLobby(player) || MinigameRegistry.anyContains(player);
+    }
+
+    public void requestSync() {
+        syncRequested = true;
     }
 
     private void updateBar() {
@@ -392,21 +612,25 @@ public final class GameManager {
                 bar.setPercent(1.0f);
             }
             case COUNTDOWN -> {
-                bar.setName(Text.literal("Round basliyor: " + secondsLeft() + " sn"));
+                bar.setName(Text.literal(nextGame.displayName() + " başlıyor: " + secondsLeft() + " sn"));
                 bar.setColor(BossBar.Color.YELLOW);
-                bar.setPercent(Math.min(1f, Math.max(0f, ticksLeft / (float) (COUNTDOWN_SECONDS * 20))));
+                bar.setPercent(clamp(ticksLeft / (float) (COUNTDOWN_SECONDS * 20)));
             }
             case RUNNING -> {
-                bar.setName(Text.literal(roundName + " - " + secondsLeft() + " sn kaldi"));
+                bar.setName(Text.literal(round.game.displayName() + " - " + secondsLeft() + " sn kaldı"));
                 bar.setColor(BossBar.Color.GREEN);
-                bar.setPercent(Math.min(1f, Math.max(0f, ticksLeft / (float) (ROUND_SECONDS * 20))));
+                bar.setPercent(clamp(ticksLeft / (float) round.game.durationTicks()));
             }
             case ENDING -> {
-                bar.setName(Text.literal("Round bitti - lobiye donuluyor"));
+                bar.setName(Text.literal("Round bitti - lobiye dönülüyor"));
                 bar.setColor(BossBar.Color.WHITE);
-                bar.setPercent(Math.min(1f, Math.max(0f, ticksLeft / (float) (ENDING_SECONDS * 20))));
+                bar.setPercent(clamp(ticksLeft / (float) (ENDING_SECONDS * 20)));
             }
         }
+    }
+
+    private static float clamp(float v) {
+        return Math.min(1f, Math.max(0f, v));
     }
 
     private void broadcastChat(Text text) {
@@ -422,31 +646,82 @@ public final class GameManager {
     }
 
     private void playLobbySound(SoundEvent sound, float pitch) {
-        // Herkes lobide oldugu icin dunya sesi yeterlidir; hacim 2 ile menzil ~32 blok.
-        lobbyWorld.playSound(null, LobbyBuilder.CENTER.up(2), sound, SoundCategory.MASTER, 2.0f, pitch);
+        long seed = lobbyWorld.getRandom().nextLong();
+        for (ServerPlayerEntity p : server.getPlayerManager().getPlayerList()) {
+            p.networkHandler.sendPacket(new PlaySoundS2CPacket(RegistryEntry.of(sound), SoundCategory.MASTER,
+                    p.getX(), p.getY(), p.getZ(), 1.0f, pitch, seed));
+        }
     }
 
     // ------------------------------------------------------------------ ag senkronu
 
+    private List<Text> buildLines() {
+        List<Text> lines = new ArrayList<>();
+        switch (state) {
+            case RUNNING -> {
+                if (round != null) {
+                    try {
+                        lines.addAll(round.game.scoreboard(round));
+                    } catch (Exception e) {
+                        ChristmasParty.LOGGER.error("scoreboard hatası", e);
+                    }
+                }
+            }
+            case ENDING -> {
+                if (round != null) {
+                    lines.add(Text.literal("Sonuçlar").formatted(Formatting.GOLD, Formatting.BOLD));
+                    List<UUID> pl = round.placements();
+                    for (int i = 0; i < pl.size() && i < 8; i++) {
+                        lines.add(Text.literal((i + 1) + ". " + round.name(pl.get(i)))
+                                .formatted(i == 0 ? Formatting.YELLOW : Formatting.GRAY));
+                    }
+                }
+            }
+            default -> {
+                if (!sessionPoints.isEmpty()) {
+                    lines.add(Text.literal("Puan durumu").formatted(Formatting.GOLD, Formatting.BOLD));
+                    List<Map.Entry<UUID, Integer>> sorted = new ArrayList<>(sessionPoints.entrySet());
+                    sorted.sort(Map.Entry.<UUID, Integer>comparingByValue(Comparator.reverseOrder()));
+                    for (int i = 0; i < sorted.size() && i < 8; i++) {
+                        Map.Entry<UUID, Integer> e = sorted.get(i);
+                        lines.add(Text.literal(sessionNames.getOrDefault(e.getKey(), "?") + ": " + e.getValue())
+                                .formatted(Formatting.WHITE));
+                    }
+                }
+            }
+        }
+        return lines;
+    }
+
     private void broadcastSync() {
         if (server == null) return;
+        List<Text> lines = buildLines();
         for (ServerPlayerEntity p : server.getPlayerManager().getPlayerList()) {
-            sendSync(p);
+            sendSync(p, lines);
         }
     }
 
-    private void sendSync(ServerPlayerEntity player) {
+    private void sendSync(ServerPlayerEntity player, List<Text> lines) {
         if (!ServerPlayNetworking.canSend(player, NetIds.STATE)) {
-            return; // Modsuz (vanilla) istemci: boss bar ve title yeterli.
+            return;
         }
+        String gameName = round != null ? round.game.displayName() : nextGame != null ? nextGame.displayName() : "";
+        boolean isParticipant = round != null ? round.isParticipant(player.getUuid())
+                : participants.contains(player.getUuid());
+
         PacketByteBuf buf = PacketByteBufs.create();
         buf.writeByte(state.ordinal());
         buf.writeByte(server.getPlayerManager().getPlayerList().size());
         buf.writeByte(ChristmasParty.MAX_PLAYERS);
-        buf.writeByte(participants.size());
-        buf.writeBoolean(participants.contains(player.getUuid()));
+        buf.writeByte(currentParticipantCount());
+        buf.writeBoolean(isParticipant);
         buf.writeVarInt(secondsLeft());
-        buf.writeString(roundName, 64);
+        buf.writeString(gameName, 64);
+        int n = Math.min(lines.size(), 12);
+        buf.writeVarInt(n);
+        for (int i = 0; i < n; i++) {
+            buf.writeText(lines.get(i));
+        }
         ServerPlayNetworking.send(player, NetIds.STATE, buf);
     }
 }
