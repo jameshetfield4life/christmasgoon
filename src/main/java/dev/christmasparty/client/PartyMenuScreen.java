@@ -52,6 +52,11 @@ public final class PartyMenuScreen extends Screen {
         }).dimensions(x, y, W, H).build());
         y += H + GAP + 6;
 
+        if (ClientState.isAdmin) {
+            addDrawableChild(ButtonWidget.builder(Text.literal("Yönetici paneli (op)"), b ->
+                    AdminScreen.open(net.minecraft.client.MinecraftClient.getInstance())).dimensions(x, y, W, H).build());
+            y += H + GAP;
+        }
         addDrawableChild(ButtonWidget.builder(Text.literal("Kapat"), b -> close())
                 .dimensions(x, y, W, H).build());
     }

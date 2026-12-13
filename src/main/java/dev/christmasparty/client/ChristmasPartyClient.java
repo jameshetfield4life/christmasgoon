@@ -24,6 +24,8 @@ import java.util.concurrent.CompletableFuture;
 public class ChristmasPartyClient implements ClientModInitializer {
     /** B tusu: Christmas Party menusu. */
     public static KeyBinding menuKey;
+    /** N tusu: yonetici paneli (yalnizca op / LAN ev sahibi). */
+    public static KeyBinding adminKey;
 
     @Override
     public void onInitializeClient() {
@@ -62,12 +64,46 @@ public class ChristmasPartyClient implements ClientModInitializer {
             });
         });
 
+        ClientPlayNetworking.registerGlobalReceiver(NetIds.ADMIN_FLAG, (client, handler, buf, responseSender) -> {
+            boolean admin = buf.readBoolean();
+            client.execute(() -> ClientState.isAdmin = admin);
+        });
+        ClientPlayNetworking.registerGlobalReceiver(NetIds.ADMIN_INFO, (client, handler, buf, responseSender) -> {
+            int g = Math.min(buf.readVarInt(), 32);
+            List<String[]> games = new ArrayList<>(g);
+            for (int i = 0; i < g; i++) {
+                String id = buf.readString(64);
+                String name = buf.readString(64);
+                games.add(new String[]{id, name});
+            }
+            int t = Math.min(buf.readVarInt(), 200);
+            List<String> tracks = new ArrayList<>(t);
+            for (int i = 0; i < t; i++) {
+                tracks.add(buf.readString(64));
+            }
+            client.execute(() -> {
+                ClientState.adminGames = games;
+                ClientState.adminTracks = tracks;
+            });
+        });
+
         menuKey = KeyBindingHelper.registerKeyBinding(new KeyBinding("key.christmasparty.menu",
                 InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_B, "key.categories.christmasparty"));
+        adminKey = KeyBindingHelper.registerKeyBinding(new KeyBinding("key.christmasparty.admin",
+                InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_N, "key.categories.christmasparty"));
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             while (menuKey.wasPressed()) {
                 if (client.currentScreen == null && client.player != null) {
                     client.setScreen(new PartyMenuScreen());
+                }
+            }
+            while (adminKey.wasPressed()) {
+                if (client.currentScreen == null && client.player != null) {
+                    if (ClientState.isAdmin) {
+                        AdminScreen.open(client);
+                    } else {
+                        client.player.sendMessage(Text.literal("Yönetici paneli yalnızca op'lara açık."), true);
+                    }
                 }
             }
         });

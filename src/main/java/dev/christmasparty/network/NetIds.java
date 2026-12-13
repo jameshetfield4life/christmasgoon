@@ -5,7 +5,7 @@ import net.minecraft.util.Identifier;
 
 public final class NetIds {
     /** Surum uyusmazligi giriste reddedilir. Paket formati degisince artir. */
-    public static final int PROTOCOL = 5;
+    public static final int PROTOCOL = 6;
 
     /** Giris (login) asamasi el sıkışması: modsuz veya farkli surumlu istemci sunucuya giremez. */
     public static final Identifier HANDSHAKE = new Identifier(ChristmasParty.MOD_ID, "handshake");
@@ -38,6 +38,18 @@ public final class NetIds {
 
     /** Client -> server: tamamen indirilmis sarkilar: varint n, n x long id. */
     public static final Identifier MUSIC_HAVE = new Identifier(ChristmasParty.MOD_ID, "music_have");
+
+    /** Server -> client: boolean isAdmin (op / LAN ev sahibi). Girişte ve ~5 sn'de bir gonderilir. */
+    public static final Identifier ADMIN_FLAG = new Identifier(ChristmasParty.MOD_ID, "admin_flag");
+
+    /** Client -> server: bos. Yonetici paneli acilirken oyun ve sarki listesini ister (yalnizca yoneticiye cevap verilir). */
+    public static final Identifier ADMIN_REQUEST = new Identifier(ChristmasParty.MOD_ID, "admin_request");
+
+    /** Server -> client: varint nGames, n x (string id, string ad); varint nTracks, n x string ad. */
+    public static final Identifier ADMIN_INFO = new Identifier(ChristmasParty.MOD_ID, "admin_info");
+
+    /** Client -> server: string action (max 32), string arg (max 64). Sunucu yetkiyi her seferinde yeniden kontrol eder. */
+    public static final Identifier ADMIN_ACTION = new Identifier(ChristmasParty.MOD_ID, "admin_action");
 
     private NetIds() {
     }

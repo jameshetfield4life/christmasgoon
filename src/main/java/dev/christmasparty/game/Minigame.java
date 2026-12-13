@@ -41,6 +41,15 @@ public interface Minigame {
         return "";
     }
 
+    /**
+     * Katilimci bir esyayi sag tiklayarak kullandi (clicked = tiklanan blok, havaya ise null). true donerse vanilla
+     * eylem iptal edilir. Varsayilan: hicbir sey yapmaz.
+     */
+    default boolean onUse(Round round, ServerPlayerEntity player, net.minecraft.item.ItemStack stack,
+                          net.minecraft.util.math.BlockPos clicked) {
+        return false;
+    }
+
     /** Round sirasinda her tick. Bitis icin {@link Round#requestFinish(String)} cagrilir. */
     void tick(Round round);
 

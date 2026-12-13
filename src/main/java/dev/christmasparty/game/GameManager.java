@@ -89,6 +89,8 @@ public final class GameManager {
     /** Round basinda tum oyun bu kadar tick duraklatilir (herkes ayni anda hazir olsun). */
     private int roundHold;
     private Minigame nextGame;
+    /** Yonetici panelinden secilen ilk oyun (bir kez kullanilir). */
+    private String forcedGameId;
     private Round round;
     private final Set<UUID> participants = new LinkedHashSet<>();
     private final Set<UUID> sitOut = new HashSet<>();
@@ -209,8 +211,16 @@ public final class GameManager {
     // ------------------------------------------------------------------ komutlar
 
     public Result start(boolean force) {
+        return start(force, null);
+    }
+
+    /** gameId verilirse seri bu oyunla baslar (sonrakiler rastgele). Yonetici paneli kullanir. */
+    public Result start(boolean force, String gameId) {
+        if (gameId != null && MinigameRegistry.get(gameId) == null) return Result.fail("Bilinmeyen oyun: " + gameId);
+        forcedGameId = gameId;
         if (server == null) return Result.fail("Sunucu hazır değil.");
         if (state != GameState.LOBBY) {
+            forcedGameId = null;
             return Result.fail("Zaten bir seri çalışıyor (" + state.displayName() + "). Durdurmak için /xmas stop");
         }
         int eligible = countEligible();
@@ -223,6 +233,7 @@ public final class GameManager {
         series = true;
         if (!beginCountdown()) {
             series = false;
+            forcedGameId = null;
             return Result.fail("Bu oyuncu sayısına uygun minigame yok.");
         }
         return Result.ok("Seri başladı: oyunlar art arda otomatik gelecek. Durdurmak için /xmas stop");
@@ -455,7 +466,14 @@ public final class GameManager {
                 participants.add(p.getUuid());
             }
         }
-        String id = selector.next(MinigameRegistry.eligibleIds(participants.size(), minRequired));
+        List<String> eligibleIds = MinigameRegistry.eligibleIds(participants.size(), minRequired);
+        String id;
+        if (forcedGameId != null && eligibleIds.contains(forcedGameId)) {
+            id = forcedGameId;
+        } else {
+            id = selector.next(eligibleIds);
+        }
+        forcedGameId = null;
         if (id == null) {
             participants.clear();
             return false;
@@ -676,6 +694,30 @@ public final class GameManager {
             return true;
         }
         return participant || LobbyBuilder.isInLobby(player) || MinigameRegistry.anyContains(player);
+    }
+
+    /**
+     * Esya kullanimi (sag tik). Aktif roundda katilimciysa oyuna iletilir; true donerse vanilla davranis iptal edilir.
+     * clicked: tiklanan blok (havaya tiklandiysa null).
+     */
+    public boolean onUse(ServerPlayerEntity player, net.minecraft.item.ItemStack stack,
+                         net.minecraft.util.math.BlockPos clicked) {
+        if (server == null || round == null || state != GameState.RUNNING || roundHold > 0) return false;
+        if (!round.isParticipant(player.getUuid())) return false;
+        try {
+            return round.game.onUse(round, player, stack, clicked);
+        } catch (Exception e) {
+            ChristmasParty.LOGGER.error("onUse hatası", e);
+            return false;
+        }
+    }
+
+    public java.util.List<String[]> gameList() {
+        java.util.List<String[]> out = new ArrayList<>();
+        for (Minigame g : MinigameRegistry.all()) {
+            out.add(new String[]{g.id(), g.displayName()});
+        }
+        return out;
     }
 
     public void requestSync() {

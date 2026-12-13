@@ -325,6 +325,18 @@ public final class ClientMusic {
         return n;
     }
 
+    public static int repeatMode() {
+        return repeat;
+    }
+
+    public static boolean shuffleOn() {
+        return shuffle;
+    }
+
+    public static boolean isPlaying() {
+        return playing;
+    }
+
     /** B menusunda gosterilen bilgi satirlari. */
     public static List<String> menuInfo() {
         List<String> out = new ArrayList<>();

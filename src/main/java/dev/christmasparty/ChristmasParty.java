@@ -1,5 +1,6 @@
 package dev.christmasparty;
 
+import dev.christmasparty.admin.AdminService;
 import dev.christmasparty.command.XmasCommand;
 import dev.christmasparty.game.GameManager;
 import dev.christmasparty.music.MusicManager;
@@ -9,6 +10,8 @@ import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.fabricmc.fabric.api.event.player.UseBlockCallback;
+import net.fabricmc.fabric.api.event.player.UseItemCallback;
 import net.fabricmc.fabric.api.networking.v1.PacketByteBufs;
 import net.fabricmc.fabric.api.networking.v1.ServerLoginConnectionEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerLoginNetworking;
@@ -18,6 +21,9 @@ import net.minecraft.network.PacketByteBuf;
 import java.util.HashSet;
 import java.util.Set;
 import net.minecraft.server.network.ServerPlayerEntity;
+import net.minecraft.util.ActionResult;
+import net.minecraft.util.Hand;
+import net.minecraft.util.TypedActionResult;
 import net.minecraft.text.Text;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -72,6 +78,38 @@ public class ChristmasParty implements ModInitializer {
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
             game.onJoin(handler.getPlayer());
             music.onJoin();
+            AdminService.sendFlag(handler.getPlayer());
+        });
+        // Yonetici bayragi (op verilip alinirsa panel gorunurlugu guncellensin)
+        ServerTickEvents.END_SERVER_TICK.register(server -> {
+            if (server.getTicks() % 100 == 0) {
+                for (ServerPlayerEntity p : server.getPlayerManager().getPlayerList()) {
+                    AdminService.sendFlag(p);
+                }
+            }
+        });
+        ServerPlayNetworking.registerGlobalReceiver(NetIds.ADMIN_REQUEST, (server, player, handler, buf, responseSender) ->
+                server.execute(() -> AdminService.sendInfo(player)));
+        ServerPlayNetworking.registerGlobalReceiver(NetIds.ADMIN_ACTION, (server, player, handler, buf, responseSender) -> {
+            String action = buf.readString(32);
+            String arg = buf.readString(64);
+            server.execute(() -> AdminService.handle(player, action, arg));
+        });
+
+        // Esya kullanimi: aktif minigame'e iletilir (hide & seek aletleri). Yalnizca ana el, yalnizca sunucu.
+        UseItemCallback.EVENT.register((player, world, hand) -> {
+            if (!world.isClient && hand == Hand.MAIN_HAND && player instanceof ServerPlayerEntity sp
+                    && game.onUse(sp, sp.getStackInHand(hand), null)) {
+                return TypedActionResult.success(sp.getStackInHand(hand));
+            }
+            return TypedActionResult.pass(player.getStackInHand(hand));
+        });
+        UseBlockCallback.EVENT.register((player, world, hand, hit) -> {
+            if (!world.isClient && hand == Hand.MAIN_HAND && player instanceof ServerPlayerEntity sp
+                    && game.onUse(sp, sp.getStackInHand(hand), hit.getBlockPos())) {
+                return ActionResult.SUCCESS;
+            }
+            return ActionResult.PASS;
         });
         ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
             game.onDisconnect(handler.getPlayer());
@@ -98,6 +136,6 @@ public class ChristmasParty implements ModInitializer {
         CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) ->
                 XmasCommand.register(dispatcher));
 
-        LOGGER.info("Christmas Party yüklendi (Build 4: Snowball Fight, Christmas Spleef, Santa's Parkour, Hide & Seek, müzik sistemi).");
+        LOGGER.info("Christmas Party yüklendi (Build 5: Snowball Fight, Spleef, Parkour, Hide & Seek, müzik, yönetici paneli).");
     }
 }

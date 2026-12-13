@@ -502,6 +502,15 @@ public final class MusicManager {
                 + current.durationText() + " | tekrar: " + repeat.label + " | karışık: " + (shuffle ? "açık" : "kapalı");
     }
 
+    /** Yonetici paneli icin sarki adlari (1 tabanli siraya karsilik gelir). */
+    public List<String> trackNames() {
+        List<String> out = new ArrayList<>();
+        for (Track t : tracks) {
+            out.add(t.name().length() > 60 ? t.name().substring(0, 60) : t.name());
+        }
+        return out;
+    }
+
     public List<String> listLines() {
         List<String> out = new ArrayList<>();
         if (tracks.isEmpty()) {

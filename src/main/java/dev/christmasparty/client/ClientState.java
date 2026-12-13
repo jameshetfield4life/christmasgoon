@@ -16,6 +16,11 @@ public final class ClientState {
     public static int secondsLeft;
     public static String gameName = "";
     public static List<Text> lines = List.of();
+    /** Sunucu "yoneticisin" dedi (op / LAN ev sahibi): panel gorunur. Asil yetki sunucuda kontrol edilir. */
+    public static boolean isAdmin;
+    /** Yonetici paneli verisi: {id, ad} ve sarki adlari. */
+    public static List<String[]> adminGames = List.of();
+    public static List<String> adminTracks = List.of();
 
     private ClientState() {
     }
@@ -30,5 +35,8 @@ public final class ClientState {
         secondsLeft = 0;
         gameName = "";
         lines = List.of();
+        isAdmin = false;
+        adminGames = List.of();
+        adminTracks = List.of();
     }
 }
