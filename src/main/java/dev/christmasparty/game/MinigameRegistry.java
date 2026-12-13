@@ -2,6 +2,7 @@ package dev.christmasparty.game;
 
 import dev.christmasparty.minigame.ChristmasSpleef;
 import dev.christmasparty.minigame.SnowballFight;
+import dev.christmasparty.minigame.hideseek.ChristmasHideSeek;
 import dev.christmasparty.minigame.parkour.SantasParkour;
 import net.minecraft.server.network.ServerPlayerEntity;
 
@@ -19,6 +20,7 @@ public final class MinigameRegistry {
         register(new SnowballFight());
         register(new ChristmasSpleef());
         register(new SantasParkour());
+        register(new ChristmasHideSeek());
     }
 
     private MinigameRegistry() {

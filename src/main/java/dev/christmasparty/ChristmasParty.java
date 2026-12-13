@@ -15,6 +15,8 @@ import net.fabricmc.fabric.api.networking.v1.ServerLoginNetworking;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.network.PacketByteBuf;
+import java.util.HashSet;
+import java.util.Set;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.text.Text;
 import org.slf4j.Logger;
@@ -80,6 +82,15 @@ public class ChristmasParty implements ModInitializer {
             server.execute(() -> music.onRequest(player, id));
         });
 
+        ServerPlayNetworking.registerGlobalReceiver(NetIds.MUSIC_HAVE, (server, player, handler, buf, responseSender) -> {
+            int n = Math.min(buf.readVarInt(), 4096);
+            Set<Long> ids = new HashSet<>();
+            for (int i = 0; i < n; i++) {
+                ids.add(buf.readLong());
+            }
+            server.execute(() -> music.onHave(player, ids));
+        });
+
         // Lobide, arenalarda ve round katilimcilari icin hasar iptal edilir; minigame ozel mekanigi (itme) uygular.
         ServerLivingEntityEvents.ALLOW_DAMAGE.register((entity, source, amount) ->
                 !(entity instanceof ServerPlayerEntity player && game.blockDamage(player, source, amount)));
@@ -87,6 +98,6 @@ public class ChristmasParty implements ModInitializer {
         CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) ->
                 XmasCommand.register(dispatcher));
 
-        LOGGER.info("Christmas Party yüklendi (Build 3.1: Snowball Fight, Christmas Spleef, Santa's Parkour, müzik sistemi).");
+        LOGGER.info("Christmas Party yüklendi (Build 4: Snowball Fight, Christmas Spleef, Santa's Parkour, Hide & Seek, müzik sistemi).");
     }
 }

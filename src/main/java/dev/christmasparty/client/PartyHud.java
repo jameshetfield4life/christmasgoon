@@ -17,7 +17,7 @@ public final class PartyHud {
 
     public static void render(DrawContext context, float tickDelta) {
         MinecraftClient mc = MinecraftClient.getInstance();
-        if (!ClientState.connected || mc.options.hudHidden || mc.player == null) return;
+        if (!ClientState.connected || mc.options.hudHidden || mc.player == null || !ClientSettings.hudVisible) return;
 
         List<Text> lines = new ArrayList<>();
         lines.add(Text.literal("Christmas Party").formatted(Formatting.RED, Formatting.BOLD));
@@ -59,7 +59,7 @@ public final class PartyHud {
             ty += font.fontHeight + 2;
         }
         String music = ClientMusic.hudLine();
-        if (music != null) {
+        if (music != null && ClientSettings.musicHudVisible) {
             context.drawTextWithShadow(font, Text.literal(music).formatted(Formatting.LIGHT_PURPLE), x, ty + 6, 0xFFFFFF);
         }
     }

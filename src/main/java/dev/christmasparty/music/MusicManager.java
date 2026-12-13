@@ -7,6 +7,8 @@ import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.network.PacketByteBuf;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.network.ServerPlayerEntity;
+import net.minecraft.text.Text;
+import net.minecraft.util.Formatting;
 
 import java.io.IOException;
 import java.nio.file.DirectoryStream;
@@ -19,7 +21,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.HashSet;
 import java.util.Random;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
@@ -44,7 +48,9 @@ public final class MusicManager {
     private static final MusicManager INSTANCE = new MusicManager();
     private static final long MAX_FILE = 30L * 1024 * 1024;
     private static final int URGENT_PER_TICK = 12 * 1024;
-    private static final int BACKGROUND_PER_TICK = 2 * 1024;
+    private static final int BACKGROUND_PER_TICK = 6 * 1024;
+    private static final int SYNC_PER_TICK = 48 * 1024;
+    private static final long SYNC_WARN_BYTES = 300L * 1024 * 1024;
 
     public static MusicManager get() {
         return INSTANCE;
@@ -75,6 +81,12 @@ public final class MusicManager {
     private int tickCount;
     private final Random rng = new Random();
     private final Map<UUID, Map<Long, Integer>> sent = new HashMap<>();
+    /** Op "senkron" baslatti: herkes TUM sarkilari indirene kadar muzik bekler, sonra ilk sarkidan baslar. */
+    private boolean syncing;
+    private boolean manifestDirty = true;
+    private boolean syncDirty;
+    /** Istemcilerin bildirdigi tamamen indirilmis sarki id'leri. */
+    private final Map<UUID, Set<Long>> have = new HashMap<>();
     private final LinkedHashMap<Long, byte[]> dataCache = new LinkedHashMap<>(8, 0.75f, true);
 
     private MusicManager() {
@@ -112,10 +124,18 @@ public final class MusicManager {
 
     public void onDisconnect(ServerPlayerEntity p) {
         sent.remove(p.getUuid());
+        have.remove(p.getUuid());
     }
 
     public void onJoin() {
         dirty = true;
+        manifestDirty = true;
+        syncDirty = true;
+    }
+
+    /** Istemci, tamamen indirdigi sarkilari bildirdi (sunucu thread'inde cagrilir). */
+    public void onHave(ServerPlayerEntity p, Set<Long> ids) {
+        have.put(p.getUuid(), ids);
     }
 
     /** Istemci "bu sarkiyi tekrar gonder" dedi. */
@@ -150,22 +170,121 @@ public final class MusicManager {
         }
         if (players.isEmpty()) return;
 
+        if (manifestDirty) {
+            manifestDirty = false;
+            for (ServerPlayerEntity p : players) {
+                ServerPlayNetworking.send(p, NetIds.MUSIC_MANIFEST, manifestBuf());
+            }
+        }
+        if (syncDirty) {
+            syncDirty = false;
+            for (ServerPlayerEntity p : players) {
+                ServerPlayNetworking.send(p, NetIds.MUSIC_SYNC, syncBuf(0, players.size()));
+            }
+        }
         if (dirty || tickCount % 100 == 0) {
             dirty = false;
             for (ServerPlayerEntity p : players) {
                 ServerPlayNetworking.send(p, NetIds.MUSIC_STATE, stateBuf());
             }
         }
+        if (syncing) {
+            tickSync(players);
+            return;
+        }
         Track c = stopped ? null : current;
-        Track u = stopped ? null : upcoming;
         if (c == null) return;
         for (ServerPlayerEntity p : players) {
             Map<Long, Integer> m = sent.computeIfAbsent(p.getUuid(), k -> new HashMap<>());
             push(p, m, c, URGENT_PER_TICK);
-            if (u != null && u != c && m.getOrDefault(c.id(), 0) >= c.size()) {
-                push(p, m, u, BACKGROUND_PER_TICK);
+            if (m.getOrDefault(c.id(), 0) >= c.size()) {
+                pushBackground(p, m, c);
             }
         }
+    }
+
+    /** Calan sarki indikten sonra siradaki (calma sirasina gore) eksik sarkiyi arka planda indirir. */
+    private void pushBackground(ServerPlayerEntity p, Map<Long, Integer> m, Track c) {
+        int n = tracks.size();
+        if (n < 2) return;
+        int start = Math.max(0, indexOf(c));
+        for (int k = 1; k < n; k++) {
+            Track t = tracks.get((start + k) % n);
+            if (m.getOrDefault(t.id(), 0) < t.size()) {
+                push(p, m, t, BACKGROUND_PER_TICK);
+                return;
+            }
+        }
+    }
+
+    private void tickSync(List<ServerPlayerEntity> players) {
+        boolean allReady = true;
+        int ready = 0;
+        for (ServerPlayerEntity p : players) {
+            Map<Long, Integer> m = sent.computeIfAbsent(p.getUuid(), k -> new HashMap<>());
+            int budget = SYNC_PER_TICK;
+            for (Track t : tracks) {
+                if (budget <= 0) break;
+                int before = m.getOrDefault(t.id(), 0);
+                if (before >= t.size()) continue;
+                push(p, m, t, budget);
+                int after = m.getOrDefault(t.id(), 0);
+                budget -= Math.max(1, after - before);
+            }
+            if (hasAll(p)) {
+                ready++;
+            } else {
+                allReady = false;
+            }
+        }
+        if (tickCount % 20 == 0) {
+            for (ServerPlayerEntity p : players) {
+                ServerPlayNetworking.send(p, NetIds.MUSIC_SYNC, syncBuf(ready, players.size()));
+            }
+        }
+        if (allReady) {
+            finishSync();
+        }
+    }
+
+    private boolean hasAll(ServerPlayerEntity p) {
+        Set<Long> h = have.get(p.getUuid());
+        if (h == null) return tracks.isEmpty();
+        for (Track t : tracks) {
+            if (!h.contains(t.id())) return false;
+        }
+        return true;
+    }
+
+    private void finishSync() {
+        syncing = false;
+        syncDirty = true;
+        if (tracks.isEmpty()) {
+            paused = false;
+        } else {
+            setCurrent(tracks.get(0));
+        }
+        server.getPlayerManager().broadcast(Text.literal("Müzik hazır: herkes tüm şarkıları indirdi, müzik başlıyor!")
+                .formatted(Formatting.GREEN), false);
+    }
+
+    private PacketByteBuf manifestBuf() {
+        PacketByteBuf buf = PacketByteBufs.create();
+        List<Track> list = tracks;
+        buf.writeVarInt(list.size());
+        for (Track t : list) {
+            buf.writeLong(t.id());
+            buf.writeInt((int) t.size());
+        }
+        return buf;
+    }
+
+    private PacketByteBuf syncBuf(int ready, int total) {
+        PacketByteBuf buf = PacketByteBufs.create();
+        buf.writeBoolean(syncing);
+        buf.writeVarInt(ready);
+        buf.writeVarInt(total);
+        return buf;
     }
 
     private void push(ServerPlayerEntity p, Map<Long, Integer> m, Track t, int budget) {
@@ -288,6 +407,7 @@ public final class MusicManager {
         }
         if (same) return;
         tracks = res;
+        manifestDirty = true;
         ChristmasParty.LOGGER.info("Müzik listesi: {} şarkı", tracks.size());
         if (current != null && !contains(current)) {
             current = null;
@@ -474,6 +594,33 @@ public final class MusicManager {
         computeUpcoming();
         dirty = true;
         return "Karışık çalma: " + (on ? "açık" : "kapalı");
+    }
+
+    /** Op: tum sarkilari herkese indirt; herkes bitirince muzik ilk sarkidan baslar. */
+    public String startSync() {
+        if (tracks.isEmpty()) return "Müzik klasörü boş, indirilecek şarkı yok.";
+        if (syncing) return "Senkron zaten sürüyor (/xmas music sync cancel ile iptal).";
+        long total = 0;
+        for (Track t : tracks) {
+            total += t.size();
+        }
+        syncing = true;
+        paused = true;
+        syncDirty = true;
+        manifestDirty = true;
+        dirty = true;
+        String warn = total > SYNC_WARN_BYTES
+                ? " UYARI: toplam boyut büyük, istemci önbelleği (~384 MB) yetmeyebilir." : "";
+        return "Müzik senkronu başladı: " + tracks.size() + " şarkı, " + (total / (1024 * 1024))
+                + " MB. Herkes indirince müzik otomatik başlayacak." + warn;
+    }
+
+    public String cancelSync() {
+        if (!syncing) return "Senkron zaten kapalı.";
+        syncing = false;
+        syncDirty = true;
+        dirty = true;
+        return "Senkron iptal edildi. Müzik duraklatılmış durumda (/xmas music resume).";
     }
 
     public String reload() {

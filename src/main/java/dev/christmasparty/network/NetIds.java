@@ -5,7 +5,7 @@ import net.minecraft.util.Identifier;
 
 public final class NetIds {
     /** Surum uyusmazligi giriste reddedilir. Paket formati degisince artir. */
-    public static final int PROTOCOL = 4;
+    public static final int PROTOCOL = 5;
 
     /** Giris (login) asamasi el sıkışması: modsuz veya farkli surumlu istemci sunucuya giremez. */
     public static final Identifier HANDSHAKE = new Identifier(ChristmasParty.MOD_ID, "handshake");
@@ -29,6 +29,15 @@ public final class NetIds {
 
     /** Client -> server: long trackId (bu sarkiyi bastan tekrar gonder). */
     public static final Identifier MUSIC_REQUEST = new Identifier(ChristmasParty.MOD_ID, "music_request");
+
+    /** Server -> client sarki listesi (manifest): varint n, n x (long id, int size). */
+    public static final Identifier MUSIC_MANIFEST = new Identifier(ChristmasParty.MOD_ID, "music_manifest");
+
+    /** Server -> client senkron durumu: boolean syncing, varint hazirOyuncu, varint toplamOyuncu. */
+    public static final Identifier MUSIC_SYNC = new Identifier(ChristmasParty.MOD_ID, "music_sync");
+
+    /** Client -> server: tamamen indirilmis sarkilar: varint n, n x long id. */
+    public static final Identifier MUSIC_HAVE = new Identifier(ChristmasParty.MOD_ID, "music_have");
 
     private NetIds() {
     }

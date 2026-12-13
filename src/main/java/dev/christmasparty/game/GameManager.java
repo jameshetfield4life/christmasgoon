@@ -8,6 +8,8 @@ import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.entity.boss.BossBar;
 import net.minecraft.entity.boss.ServerBossBar;
 import net.minecraft.entity.damage.DamageSource;
+import net.minecraft.entity.effect.StatusEffectInstance;
+import net.minecraft.entity.effect.StatusEffects;
 import net.minecraft.network.PacketByteBuf;
 import net.minecraft.network.packet.s2c.play.PlaySoundS2CPacket;
 import net.minecraft.network.packet.s2c.play.SubtitleS2CPacket;
@@ -49,6 +51,11 @@ public final class GameManager {
     public static final int COUNTDOWN_SECONDS = 12;
     public static final int ENDING_SECONDS = 10;
     private static final int[] PLACE_POINTS = {5, 3, 2};
+    /**
+     * Isinlanmadan sonra istemcinin yeni bolgenin chunk'larini yuklemesi icin bekleme (tick). Bu surede oyuncu
+     * havada sabit tutulur; yoksa istemci blok olmayan bosluga dusup sonra geri cekiliyor.
+     */
+    public static final int ARRIVAL_HOLD_TICKS = 50;
 
     private static final GameManager INSTANCE = new GameManager();
 
@@ -77,6 +84,10 @@ public final class GameManager {
     private int minRequired = ChristmasParty.MIN_PLAYERS;
     private boolean series;
     private boolean syncRequested;
+    /** Isinlanma sonrasi sabit tutulan oyuncular: uuid -> kalan tick. */
+    private final Map<UUID, Integer> holds = new HashMap<>();
+    /** Round basinda tum oyun bu kadar tick duraklatilir (herkes ayni anda hazir olsun). */
+    private int roundHold;
     private Minigame nextGame;
     private Round round;
     private final Set<UUID> participants = new LinkedHashSet<>();
@@ -101,6 +112,8 @@ public final class GameManager {
         this.round = null;
         this.participants.clear();
         this.sitOut.clear();
+        this.holds.clear();
+        this.roundHold = 0;
         this.sessionPoints.clear();
         this.sessionNames.clear();
         this.lobbyWorld = server.getOverworld();
@@ -179,6 +192,7 @@ public final class GameManager {
 
         participants.remove(id);
         sitOut.remove(id);
+        holds.remove(id);
         bar.removePlayer(player);
 
         if (round != null && round.isParticipant(id) && state == GameState.RUNNING) {
@@ -285,7 +299,7 @@ public final class GameManager {
 
     /** Sunucu tick'inin basinda: minigame mermi/vurus tespiti. */
     public void preTick() {
-        if (server == null || state != GameState.RUNNING || round == null) return;
+        if (server == null || state != GameState.RUNNING || round == null || roundHold > 0) return;
         try {
             round.game.preTick(round);
         } catch (Exception e) {
@@ -296,6 +310,7 @@ public final class GameManager {
     public void tick() {
         if (server == null || lobbyWorld == null) return;
         tickCounter++;
+        processHolds();
 
         switch (state) {
             case COUNTDOWN -> tickCountdown();
@@ -344,6 +359,15 @@ public final class GameManager {
     }
 
     private void tickRunning() {
+        if (roundHold > 0) {
+            roundHold--;
+            if (roundHold == 0) {
+                broadcastTitle(Text.literal("BAŞLA!").formatted(Formatting.GREEN, Formatting.BOLD),
+                        Text.literal(round.game.displayName()).formatted(Formatting.YELLOW));
+                playLobbySound(SoundEvents.BLOCK_NOTE_BLOCK_PLING.value(), 1.5f);
+            }
+            return;
+        }
         round.ticks++;
         try {
             round.game.tick(round);
@@ -472,8 +496,13 @@ public final class GameManager {
             ChristmasParty.LOGGER.error("Minigame başlatılamadı", e);
             round.requestFinish("Başlatma hatası");
         }
-        broadcastTitle(Text.literal("BAŞLA!").formatted(Formatting.GREEN, Formatting.BOLD),
-                Text.literal(nextGame.displayName()).formatted(Formatting.YELLOW));
+        // Oyun, oyunculari arenaya isinladi: harita istemciye yuklenirken herkes sabit ve oyun duraklatilmis olur.
+        for (ServerPlayerEntity p : round.onlinePlayers()) {
+            hold(p, ARRIVAL_HOLD_TICKS);
+        }
+        roundHold = ARRIVAL_HOLD_TICKS;
+        broadcastTitle(Text.literal("Hazır ol...").formatted(Formatting.YELLOW, Formatting.BOLD),
+                Text.literal(nextGame.displayName()).formatted(Formatting.GRAY));
         requestSync();
     }
 
@@ -528,6 +557,7 @@ public final class GameManager {
             }
         }
         round = null;
+        roundHold = 0;
         participants.clear();
         ticksLeft = 0;
 
@@ -586,6 +616,44 @@ public final class GameManager {
         player.setVelocity(Vec3d.ZERO);
         player.teleport(lobbyWorld, pos.x, pos.y, pos.z, yaw, 0f);
         player.setSpawnPoint(lobbyWorld.getRegistryKey(), BlockPos.ofFloored(pos), yaw, true, false);
+        hold(player, ARRIVAL_HOLD_TICKS);
+    }
+
+    /**
+     * Oyuncuyu {@code ticks} boyunca yercekimsiz ve hareketsiz tutar (isinlanma sonrasi chunk yuklenirken dusmesin).
+     * Sure bitince yercekimi geri gelir.
+     */
+    public void hold(ServerPlayerEntity player, int ticks) {
+        holds.put(player.getUuid(), ticks);
+        player.setNoGravity(true);
+        player.setVelocity(Vec3d.ZERO);
+        player.velocityModified = true;
+        player.addStatusEffect(new StatusEffectInstance(StatusEffects.SLOWNESS, ticks + 10, 6, false, false, false));
+    }
+
+    private void processHolds() {
+        if (holds.isEmpty()) return;
+        var it = holds.entrySet().iterator();
+        while (it.hasNext()) {
+            var e = it.next();
+            ServerPlayerEntity p = server.getPlayerManager().getPlayer(e.getKey());
+            if (p == null) {
+                it.remove();
+                continue;
+            }
+            int left = e.getValue() - 1;
+            if (left <= 0) {
+                p.setNoGravity(false);
+                p.removeStatusEffect(StatusEffects.SLOWNESS);
+                p.fallDistance = 0;
+                it.remove();
+            } else {
+                e.setValue(left);
+                p.setVelocity(Vec3d.ZERO);
+                p.velocityModified = true;
+                p.fallDistance = 0;
+            }
+        }
     }
 
     private int secondsLeft() {

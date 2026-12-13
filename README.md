@@ -1,4 +1,4 @@
-# Christmas Party (Fabric 1.20.1) - Build 3.1
+# Christmas Party (Fabric 1.20.1) - Build 4
 
 Durum: GitHub Actions'ta derleniyor; oyunda test kullanici tarafindan yapiliyor.
 
@@ -14,6 +14,7 @@ JAR: build/libs/christmas-party-0.3.0-build3.jar  (-sources.jar'i kullanma)
 
 ## Komutlar
 /xmas start | start force | stop | status | join | leave | lobby   (izin seviyesi gerekmez)
+Op: /xmas dragon (ejderha durumu), /xmas dragonyaw [derece] (ejderha yönünü canlı ayarla), /xmas music sync
 
 ## Build 1 ozellikleri
 - Maks 8 oyuncu (9. oyuncu kicklenir), kod ile uretilen Noel lobisi (0,220,0)
@@ -47,6 +48,16 @@ JAR: build/libs/christmas-party-0.3.0-build3.jar  (-sources.jar'i kullanma)
 - **Santa's Parkour** (baslangic (300,200,0), +x yonunde ~235 blok): Koy meydani -> catilar -> dev agaclar -> buz
   magarasi -> kuzey isiklari -> Santa'nin atolyesi. 3 checkpoint; dusersen son checkpoint'e doner. Oyuncular birbirine
   carpmaz. Ilk bitirenden sonra 40 sn. Sureler `config/christmasparty/parkour_records.txt` dosyasinda kalicidir.
+- **Christmas Hide & Seek** (arena (100,200,400), 61x61 Noel köyü): düz saklambaç (prop hunt YOK). Arayıcılar meydanda
+  gözü bağlı ve hareketsiz bekler, saklananlar 30 sn'de dağılır. Arayıcının vurduğu saklanan yakalanır ve arayıcı olur.
+  Herkes yakalanınca ya da 240 sn dolunca biter. 90/140/175/195. saniyelerde saklananlar 3 sn parlar. Puan: saklanan
+  = ne kadar uzun yakalanmadığı (+ yakaladıkları), arayıcı = yakalama oranı. 2-8 oyuncu (6+ oyuncuda 2 arayıcı).
+  Tek kişiyle `/xmas start force` ile gelirsen arayıcı olmaz; haritayı gezebilirsin. İsim etiketleri gizlidir.
+
+## B menüsü (istemci)
+**B** tuşu Christmas Party menüsünü açar (oyunu duraklatmaz; kontroller Seçenekler > Kontroller'den değişir):
+müzik sesi kaydırıcısı, müzik aç/kapat, oyun paneli ve "çalan şarkı" satırını gizle/göster. Ayarlar
+`config/christmasparty-client.properties` dosyasında saklanır (`/xmusic` komutları aynı ayarı kullanır).
 
 ## Müzik sistemi (0.3.1)
 Sunucu ilk açılışta `config/christmasparty/music/` klasörünü oluşturur. İçine `.mp3` veya `.ogg` (Vorbis) at; sunucu
@@ -59,11 +70,26 @@ Süre yalnızca sunucuda oyuncu varken ilerler. Dosya başına en fazla 30 MB; O
   `repeat off|one|all` (varsayılan: all), `shuffle on|off`, `reload`
 - Oyuncu başına (istemci): `/xmusic volume 0-100`, `/xmusic mute`, `/xmusic unmute`, `/xmusic info`.
   Ses = senin seviyen x Minecraft ANA ses. Vanilla müziği susturmak için oyun ayarlarında "Müzik" kaydırmasını 0 yap.
+- **Toplu indirme (0.4.0):** op `/xmas music sync` yazınca müzik durur, sunucu TÜM şarkıları herkese yollar; herkes hepsini
+  indirince müzik otomatik ilk şarkıdan başlar (`/xmas music sync cancel` iptal eder). İlerleme HUD'da ve B menüsünde
+  görünür. Senkron dışında da sunucu, çalan şarkıdan sonra sıradaki tüm şarkıları arka planda indirtir (artık yalnızca
+  bir sonrakini değil). İstemci önbelleği ~384 MB; toplam şarkı boyutu bundan büyükse senkron uyarı verir.
 - Nasıl çalışır: sunucu dosyayı oyunculara parça parça yollar (bant genişliği sınırlı, çalan şarkı öncelikli, sıradaki
   şarkı arka planda önceden iner). İstemci şarkı **tamamen inince** sunucunun zaman çizelgesindeki konumdan başlar;
   geç katılan biri şarkı inene kadar sessiz kalır (HUD'da "indiriliyor %" yazar).
 
 ## Changelog
+### 0.4.0-build4
+- Düzeltme: lobiye dönüş / oyuna girişte 2 sn "aşağı düşme" - ışınlanan oyuncular ~2.5 sn havada sabit tutulur
+  (istemci haritayı yüklerken boşluğa düşmesin); round başı oyun da bu sürede duraklar, "BAŞLA!" sonra gelir.
+- Düzeltme: Parkour'da ejderhanın yıktığı yerler artık tur bitince tamamen yeniden kurulur (sonraki turlar temiz).
+- Parkour ejderhası: faz hedefi sabitlendi (yön kayması), spawn doğrulaması + yeniden deneme, hata ayıklama
+  komutları `/xmas dragon`, `/xmas dragonyaw`. Yön oyunda test edilmedi; yanlışsa `/xmas dragonyaw 0|90|180|270`.
+- Yeni: B menüsü (müzik sesi, sessiz, panel gizleme).
+- Yeni: `/xmas music sync` toplu müzik indirme + arka planda tüm şarkıları indirme. Protokol 5.
+- Yeni oyun: Christmas Hide & Seek.
+- Santa's Workshop Heist bu build'de YOK: kuralları orijinal spec'te yazıyor, spec elimde değildi.
+
 ### 0.3.1-build3
 - Spleef: kar artık duvara kadar uzanıyor (kenar boşluğu düzeltildi), 3 katman, daha hızlı çökme.
 - Parkour: 60 platform / ~340 blok, 1x1 direkler, kaygan buz, 4 bloklu atlayışlar, 4 checkpoint; kartopuyla itme;

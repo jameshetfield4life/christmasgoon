@@ -1,7 +1,10 @@
 package dev.christmasparty.command;
 
 import com.mojang.brigadier.CommandDispatcher;
+import com.mojang.brigadier.arguments.FloatArgumentType;
 import com.mojang.brigadier.context.CommandContext;
+import dev.christmasparty.game.MinigameRegistry;
+import dev.christmasparty.minigame.parkour.SantasParkour;
 import dev.christmasparty.game.GameManager;
 import net.minecraft.server.command.CommandManager;
 import net.minecraft.server.command.ServerCommandSource;
@@ -37,6 +40,30 @@ public final class XmasCommand {
                         .executes(ctx -> respond(ctx,
                                 GameManager.get().leave(ctx.getSource().getPlayerOrThrow()))))
                 .then(MusicCommand.node())
+                // Parkur ejderhasi hata ayiklama (op): yon ayari ve durum.
+                .then(CommandManager.literal("dragonyaw")
+                        .requires(MusicCommand::canControl)
+                        .executes(ctx -> {
+                            float y = SantasParkour.dragonYaw();
+                            ctx.getSource().sendFeedback(() -> Text.literal("Ejderha yaw: " + y
+                                    + " (değiştirmek için /xmas dragonyaw <derece>)").formatted(Formatting.AQUA), false);
+                            return 1;
+                        })
+                        .then(CommandManager.argument("derece", FloatArgumentType.floatArg(-360f, 360f))
+                                .executes(ctx -> {
+                                    float y = FloatArgumentType.getFloat(ctx, "derece");
+                                    SantasParkour.setDragonYaw(y);
+                                    ctx.getSource().sendFeedback(() -> Text.literal("Ejderha yaw = " + y)
+                                            .formatted(Formatting.GREEN), true);
+                                    return 1;
+                                })))
+                .then(CommandManager.literal("dragon")
+                        .requires(MusicCommand::canControl)
+                        .executes(ctx -> {
+                            String info = ((SantasParkour) MinigameRegistry.get("santas_parkour")).dragonDebug();
+                            ctx.getSource().sendFeedback(() -> Text.literal(info).formatted(Formatting.AQUA), false);
+                            return 1;
+                        }))
                 .then(CommandManager.literal("lobby")
                         .executes(ctx -> respond(ctx,
                                 GameManager.get().returnPlayerToLobby(ctx.getSource().getPlayerOrThrow())))));

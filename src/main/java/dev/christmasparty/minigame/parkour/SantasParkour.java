@@ -48,9 +48,13 @@ import java.util.UUID;
 public final class SantasParkour implements Minigame {
     private static final int DURATION_TICKS = 300 * 20;
     private static final String DRAGON_TAG = "xmas_dragon";
-    /** Ejderha modelinin on yuzu entity yaw'inin tersine bakar; yanlis yone bakarsa 90 <-> -90 degistirin. */
-    private static final float DRAGON_YAW = 90f;
+    /**
+     * Ejderhanin yaw'i. Model basi (sin yaw, -cos yaw) yonune bakar: 90 = dogu (+x, oyuncularin gittigi yon).
+     * Yanlis yone bakarsa oyunda /xmas dragonyaw <derece> ile canli ayarlanir (0, 90, 180, 270 dene).
+     */
+    private static volatile float dragonYaw = 90f;
     private static final int DRAGON_DELAY_TICKS = 15 * 20;
+    private static final int SPAWN_RETRY_TICKS = 20;
     private static final double DRAGON_START_BEHIND = 27;
     private static final int MAX_SNOWBALLS = 8;
     private static final double KB_BASE = 0.40;
@@ -81,6 +85,24 @@ public final class SantasParkour implements Minigame {
     private boolean griefed;
     private double dragonSpeed;
     private double lastGap;
+    private int lastSpawnTry = -1000;
+
+    public static float dragonYaw() {
+        return dragonYaw;
+    }
+
+    public static void setDragonYaw(float yaw) {
+        dragonYaw = yaw;
+    }
+
+    /** Hata ayiklama: ejderhanin durumunu tek satirda verir (/xmas dragon). */
+    public String dragonDebug() {
+        if (dragon == null) return "Ejderha yok (round çalışmıyor veya henüz oluşturulmadı). Yaw=" + dragonYaw;
+        return "Ejderha: removed=" + dragon.isRemoved() + ", pos=" + (int) dragon.getX() + "," + (int) dragon.getY()
+                + "," + (int) dragon.getZ() + ", yaw=" + (int) dragon.getYaw() + ", frontX=" + (int) frontX
+                + ", ayarlı yaw=" + dragonYaw;
+    }
+
     @Override
     public String id() {
         return "santas_parkour";
@@ -340,7 +362,7 @@ public final class SantasParkour implements Minigame {
     private void tickDragon(Round round) {
         ServerWorld w = round.world;
         if (round.ticks < DRAGON_DELAY_TICKS) {
-            ensureDragon(w);
+            ensureDragon(w, round.ticks);
             placeDragon(w);
             return;
         }
@@ -394,14 +416,20 @@ public final class SantasParkour implements Minigame {
                         SoundCategory.HOSTILE, 10f, 1f);
             }
         }
-        ensureDragon(w);
+        ensureDragon(w, round.ticks);
         placeDragon(w);
     }
 
-    private void ensureDragon(ServerWorld w) {
+    private void ensureDragon(ServerWorld w, int nowTick) {
         if (dragon != null && !dragon.isRemoved()) return;
+        if (nowTick - lastSpawnTry < SPAWN_RETRY_TICKS) return;
+        lastSpawnTry = nowTick;
+        dragon = null;
         EnderDragonEntity d = EntityType.ENDER_DRAGON.create(w);
-        if (d == null) return;
+        if (d == null) {
+            dev.christmasparty.ChristmasParty.LOGGER.error("Ejderha olusturulamadi (EntityType.create null dondu)");
+            return;
+        }
         d.addCommandTag(DRAGON_TAG);
         d.setNoGravity(true);
         d.setInvulnerable(true);
@@ -412,8 +440,11 @@ public final class SantasParkour implements Minigame {
         } catch (RuntimeException ignored) {
             // faz ayari kritik degil; pozisyon her tick elle verilir
         }
-        d.refreshPositionAndAngles(frontX - 4, dragonY, ParkourBuilder.PZ, DRAGON_YAW, 0f);
-        w.spawnEntity(d);
+        d.refreshPositionAndAngles(frontX - 4, dragonY, ParkourBuilder.PZ, dragonYaw, 0f);
+        if (!w.spawnEntity(d)) {
+            dev.christmasparty.ChristmasParty.LOGGER.error("Ejderha dunyaya eklenemedi (x={}, chunk yuklu mu?)", (int) frontX);
+            return;
+        }
         dragon = d;
     }
 
@@ -422,7 +453,14 @@ public final class SantasParkour implements Minigame {
         double targetY = ParkourBuilder.PY + courseYAt(frontX - ParkourBuilder.PX) + 3;
         dragonY += (targetY - dragonY) * 0.08;
         dragon.setVelocity(Vec3d.ZERO);
-        dragon.refreshPositionAndAngles(frontX - 4, dragonY, ParkourBuilder.PZ, DRAGON_YAW, 0f);
+        dragon.refreshPositionAndAngles(frontX - 4, dragonY, ParkourBuilder.PZ, dragonYaw, 0f);
+        try {
+            // HOVER fazi hedefini ilk konumda tutar ve ejderhayi o yone dondurmeye calisir (yaw kayar). Faza
+            // her tick yeniden baslatinca hedef = kendi konumu olur, vanilla donus hesabi etkisiz kalir.
+            dragon.getPhaseManager().getCurrent().beginPhase();
+        } catch (RuntimeException ignored) {
+            // kritik degil
+        }
     }
 
     @Override
@@ -519,6 +557,16 @@ public final class SantasParkour implements Minigame {
         removeStaleDragons(round.world);
         removeTeam(round);
         ParkourRecords.save();
+        try {
+            // Ejderha yikim yaptiysa (griefed) harita tamamen yeniden kurulur; sonraki tur temiz baslar.
+            if (griefed) {
+                ParkourBuilder.rebuild(round.world);
+            } else {
+                ParkourBuilder.ensureBuilt(round.world);
+            }
+        } catch (RuntimeException e) {
+            dev.christmasparty.ChristmasParty.LOGGER.error("Parkur haritasi yeniden kurulamadi", e);
+        }
         resetState();
     }
 
@@ -543,6 +591,7 @@ public final class SantasParkour implements Minigame {
         hitsTaken.clear();
         dragon = null;
         griefed = false;
+        lastSpawnTry = -1000;
         dragonSpeed = 0;
         lastGap = 0;
         deadlineTick = -1;
