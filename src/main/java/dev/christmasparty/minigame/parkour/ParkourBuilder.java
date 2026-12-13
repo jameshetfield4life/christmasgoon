@@ -40,7 +40,21 @@ public final class ParkourBuilder {
     private ParkourBuilder() {
     }
 
+    /** Ejderha yikim yaptiktan sonra haritayi bastan kurar. */
+    public static void rebuild(ServerWorld w) {
+        ensureBuilt(w, true);
+    }
+
+    /** Harita "kirli" isaretlenir (ejderha yikmaya basladi); cokme olursa sonraki hazirlikta yeniden kurulur. */
+    public static void markDirty(ServerWorld w) {
+        w.setBlockState(new BlockPos(PX, PY - 30, PZ), Blocks.REDSTONE_BLOCK.getDefaultState(), FLAGS);
+    }
+
     public static void ensureBuilt(ServerWorld w) {
+        ensureBuilt(w, false);
+    }
+
+    private static void ensureBuilt(ServerWorld w, boolean force) {
         int cx0 = (PX + ParkourCourse.minX() - 12) >> 4;
         int cx1 = (PX + ParkourCourse.maxX() + 12) >> 4;
         List<int[]> forced = new ArrayList<>();
@@ -54,7 +68,7 @@ public final class ParkourBuilder {
         boolean clean = w.getBlockState(new BlockPos(PX, PY - 30, PZ)).isOf(Blocks.BEDROCK)
                 && w.getBlockState(new BlockPos(PX, PY - 31, PZ)).isOf(Blocks.OBSIDIAN)
                 && w.getBlockState(new BlockPos(PX, PY - 32, PZ)).isOf(Blocks.GOLD_BLOCK);
-        if (!clean) {
+        if (force || !clean) {
             build(w);
         }
         for (int[] c : forced) {
@@ -96,7 +110,7 @@ public final class ParkourBuilder {
                 case ParkourCourse.KIND_START -> startVillage(w, x0, y, z0);
                 case ParkourCourse.KIND_CHECKPOINT -> checkpoint(w, x0, y, z0);
                 case ParkourCourse.KIND_FINISH -> finish(w, x0, y, z0);
-                default -> normal(w, x0, y, z0, p.section(), i);
+                default -> normal(w, x0, y, z0, p.section(), i, p.half());
             }
         }
 
@@ -141,8 +155,29 @@ public final class ParkourBuilder {
 
     // ---------------------------------------------------------------- platformlar
 
-    private static void normal(ServerWorld w, int x0, int y, int z0, int section, int idx) {
+    private static void normal(ServerWorld w, int x0, int y, int z0, int section, int idx, int half) {
         BlockState aurora = AURORA[idx % AURORA.length];
+        boolean slippery = section == ParkourCourse.SECTION_CAVE && idx % 2 == 1;
+        if (half == 0) {
+            // 1x1 direk: altinda sutun
+            BlockState col = switch (section) {
+                case ParkourCourse.SECTION_ROOFS -> Blocks.SPRUCE_LOG.getDefaultState();
+                case ParkourCourse.SECTION_FOREST -> Blocks.SPRUCE_LOG.getDefaultState();
+                case ParkourCourse.SECTION_CAVE -> Blocks.PACKED_ICE.getDefaultState();
+                default -> Blocks.WHITE_CONCRETE.getDefaultState();
+            };
+            BlockState top = switch (section) {
+                case ParkourCourse.SECTION_ROOFS -> Blocks.RED_CONCRETE.getDefaultState();
+                case ParkourCourse.SECTION_FOREST -> Blocks.GOLD_BLOCK.getDefaultState();
+                case ParkourCourse.SECTION_CAVE -> Blocks.BLUE_ICE.getDefaultState();
+                default -> aurora;
+            };
+            set(w, x0, y, z0, top);
+            for (int h = 1; h <= 6; h++) {
+                set(w, x0, y - h, z0, col);
+            }
+            return;
+        }
         for (int dx = -1; dx <= 1; dx++) {
             for (int dz = -1; dz <= 1; dz++) {
                 int x = x0 + dx;
@@ -161,7 +196,7 @@ public final class ParkourBuilder {
                         }
                     }
                     case ParkourCourse.SECTION_CAVE -> {
-                        set(w, x, y, z, Blocks.SNOW_BLOCK.getDefaultState());
+                        set(w, x, y, z, slippery ? Blocks.BLUE_ICE.getDefaultState() : Blocks.SNOW_BLOCK.getDefaultState());
                         set(w, x, y - 1, z, dx == 0 && dz == 0
                                 ? Blocks.SEA_LANTERN.getDefaultState() : Blocks.PACKED_ICE.getDefaultState());
                     }
@@ -382,8 +417,25 @@ public final class ParkourBuilder {
         }
     }
 
+    /** Bolumun x araligi {min,max} (goreli). */
+    private static int[] sectionRange(int section) {
+        int lo = Integer.MAX_VALUE;
+        int hi = Integer.MIN_VALUE;
+        for (Platform p : ParkourCourse.platforms()) {
+            if (p.section() != section) continue;
+            lo = Math.min(lo, p.minX());
+            hi = Math.max(hi, p.maxX());
+        }
+        return new int[]{lo, hi};
+    }
+
     private static void giantTrees(ServerWorld w) {
-        int[][] spots = {{72, 13}, {88, -13}, {104, 13}, {80, -14}};
+        int[] fr = sectionRange(ParkourCourse.SECTION_FOREST);
+        int len = fr[1] - fr[0];
+        int[][] spots = new int[5][];
+        for (int i = 0; i < spots.length; i++) {
+            spots[i] = new int[]{fr[0] + 10 + i * Math.max(1, (len - 20) / (spots.length - 1)), (i % 2 == 0 ? 13 : -13)};
+        }
         for (int[] s : spots) {
             int tx = PX + s[0];
             int tz = PZ + s[1];
@@ -421,9 +473,11 @@ public final class ParkourBuilder {
 
     private static void islands(ServerWorld w) {
         int k = 0;
-        for (int x = 14; x <= 222; x += 20) {
-            boolean forest = x >= 60 && x <= 116;
-            boolean cave = x >= 110 && x <= 175;
+        int[] fr = sectionRange(ParkourCourse.SECTION_FOREST);
+        int[] cv = sectionRange(ParkourCourse.SECTION_CAVE);
+        for (int x = 14; x <= ParkourCourse.maxX() - 10; x += 20) {
+            boolean forest = x >= fr[0] - 6 && x <= fr[1] + 6;
+            boolean cave = x >= cv[0] - 6 && x <= cv[1] + 6;
             if (forest || cave) {
                 continue;
             }

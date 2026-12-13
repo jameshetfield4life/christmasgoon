@@ -13,28 +13,32 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Christmas Spleef arenasi: "kar kuresi". Iki katman kar blogu (ust SY, alt SY-6, yaricap 12), etrafinda seker
- * bastonu desenli yuksek duvar, altinda magma zemin. Yalnizca kar bloklari kirilabilir (CanDestroy kureği).
- * Alt katmandan da dusen (SY-8'in altina inen) elenir. Reset: tum katman hucreleri tekrar kar blogu olur.
+ * Christmas Spleef arenasi: "kar kuresi". UC katman kar blogu (SY, SY-6, SY-12), kar duvara kadar uzanir (bosluk yok);
+ * etrafinda seker bastonu desenli yuksek duvar, altinda magma zemin. Yalnizca kar bloklari kirilabilir (CanDestroy).
+ * En alt katmandan da dusen (SY-14'un altina inen) elenir. Reset: tum katman hucreleri tekrar kar blogu olur.
  */
 public final class SpleefArena {
     public static final int SX = 200;
     public static final int SY = 200;
     public static final int SZ = 0;
     public static final int R = 12;
-    public static final int LOWER_OFFSET = 6;
+    public static final int LAYER_GAP = 6;
+    public static final int LAYERS = 3;
     /** Bu yukseklikten asagi inen oyuncu elenir. */
-    public static final int ELIMINATE_Y = SY - 8;
+    public static final int ELIMINATE_Y = SY - 14;
+    private static final int MARKER_Y = SY - 24;
     private static final int FLAGS = 2;
 
     private final List<BlockPos> cells = new ArrayList<>();
 
     public SpleefArena() {
-        for (int dx = -R; dx <= R; dx++) {
-            for (int dz = -R; dz <= R; dz++) {
-                if (dx * dx + dz * dz > R * R) continue;
-                cells.add(new BlockPos(SX + dx, SY, SZ + dz));
-                cells.add(new BlockPos(SX + dx, SY - LOWER_OFFSET, SZ + dz));
+        // Kar, duvarin ic yuzune (d2 >= (R+1)^2) kadar uzanir: aradaki bosluk kalmaz.
+        for (int dx = -R - 1; dx <= R + 1; dx++) {
+            for (int dz = -R - 1; dz <= R + 1; dz++) {
+                if (dx * dx + dz * dz >= (R + 1) * (R + 1)) continue;
+                for (int l = 0; l < LAYERS; l++) {
+                    cells.add(new BlockPos(SX + dx, SY - l * LAYER_GAP, SZ + dz));
+                }
             }
         }
     }
@@ -68,7 +72,7 @@ public final class SpleefArena {
         return p.getWorld().getRegistryKey() == World.OVERWORLD
                 && Math.abs(p.getX() - (SX + 0.5)) <= R + 14
                 && Math.abs(p.getZ() - (SZ + 0.5)) <= R + 14
-                && p.getY() >= SY - 20
+                && p.getY() >= SY - 32
                 && p.getY() <= SY + 40;
     }
 
@@ -84,8 +88,8 @@ public final class SpleefArena {
                 forced.add(new long[]{cx, cz});
             }
         }
-        boolean clean = w.getBlockState(new BlockPos(SX, SY - 16, SZ)).isOf(Blocks.BEDROCK)
-                && w.getBlockState(new BlockPos(SX, SY - 17, SZ)).isOf(Blocks.OBSIDIAN);
+        boolean clean = w.getBlockState(new BlockPos(SX, MARKER_Y, SZ)).isOf(Blocks.BEDROCK)
+                && w.getBlockState(new BlockPos(SX, MARKER_Y - 1, SZ)).isOf(Blocks.OBSIDIAN);
         if (!clean) {
             build(w);
         }
@@ -95,7 +99,7 @@ public final class SpleefArena {
     }
 
     public void markDirty(ServerWorld w) {
-        w.setBlockState(new BlockPos(SX, SY - 16, SZ), Blocks.REDSTONE_BLOCK.getDefaultState(), FLAGS);
+        w.setBlockState(new BlockPos(SX, MARKER_Y, SZ), Blocks.REDSTONE_BLOCK.getDefaultState(), FLAGS);
     }
 
     /** Tum kar hucrelerini geri koyar. */
@@ -106,7 +110,7 @@ public final class SpleefArena {
                 w.setBlockState(pos, snow, FLAGS);
             }
         }
-        w.setBlockState(new BlockPos(SX, SY - 16, SZ), Blocks.BEDROCK.getDefaultState(), FLAGS);
+        w.setBlockState(new BlockPos(SX, MARKER_Y, SZ), Blocks.BEDROCK.getDefaultState(), FLAGS);
     }
 
     private static void set(ServerWorld w, int x, int y, int z, BlockState s) {
@@ -138,7 +142,7 @@ public final class SpleefArena {
         for (int dx = -R - 5; dx <= R + 5; dx++) {
             for (int dz = -R - 5; dz <= R + 5; dz++) {
                 if (dx * dx + dz * dz > (R + 5) * (R + 5)) continue;
-                for (int dy = -20; dy <= 14; dy++) {
+                for (int dy = -23; dy <= 14; dy++) {
                     BlockPos pos = new BlockPos(SX + dx, y + dy, SZ + dz);
                     if (!w.getBlockState(pos).isAir()) {
                         w.setBlockState(pos, air, FLAGS);
@@ -159,8 +163,8 @@ public final class SpleefArena {
                 if (d2 > (R + 2) * (R + 2)) continue;
                 int x = SX + dx;
                 int z = SZ + dz;
-                set(w, x, y - 14, z, hash(x, 0, z) % 7 == 0 ? seaLantern : Blocks.MAGMA_BLOCK.getDefaultState());
-                set(w, x, y - 15, z, ice);
+                set(w, x, y - 20, z, hash(x, 0, z) % 7 == 0 ? seaLantern : Blocks.MAGMA_BLOCK.getDefaultState());
+                set(w, x, y - 21, z, ice);
             }
         }
 
@@ -171,8 +175,8 @@ public final class SpleefArena {
                 if (d2 < (R + 1) * (R + 1) || d2 > (R + 2) * (R + 2)) continue;
                 int x = SX + dx;
                 int z = SZ + dz;
-                for (int h = -13; h <= 0; h++) {
-                    boolean light = (h == -7 || h == -1) && hash(x, h, z) % 4 == 0;
+                for (int h = -19; h <= 0; h++) {
+                    boolean light = (h == -13 || h == -7 || h == -1) && hash(x, h, z) % 4 == 0;
                     set(w, x, y + h, z, light ? seaLantern : white);
                 }
                 for (int h = 1; h <= 3; h++) {
@@ -193,7 +197,7 @@ public final class SpleefArena {
         for (int[] t : trees) {
             int tx = SX + t[0];
             int tz = SZ + t[1];
-            for (int h = -6; h <= 8; h++) {
+            for (int h = -12; h <= 8; h++) {
                 set(w, tx, y + h, tz, Blocks.SPRUCE_LOG.getDefaultState());
             }
             for (int i = 0; i < radii.length; i++) {
@@ -216,7 +220,7 @@ public final class SpleefArena {
         }
 
         // 6) Temiz arena isareti
-        set(w, SX, y - 17, SZ, Blocks.OBSIDIAN.getDefaultState());
-        set(w, SX, y - 16, SZ, Blocks.BEDROCK.getDefaultState());
+        set(w, SX, MARKER_Y - 1, SZ, Blocks.OBSIDIAN.getDefaultState());
+        set(w, SX, MARKER_Y, SZ, Blocks.BEDROCK.getDefaultState());
     }
 }

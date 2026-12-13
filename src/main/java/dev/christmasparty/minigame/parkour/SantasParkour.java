@@ -2,8 +2,20 @@ package dev.christmasparty.minigame.parkour;
 
 import dev.christmasparty.game.Minigame;
 import dev.christmasparty.game.Round;
+import dev.christmasparty.minigame.SnowballHits;
 import dev.christmasparty.minigame.parkour.ParkourCourse.Platform;
+import net.minecraft.block.Blocks;
+import net.minecraft.entity.EntityType;
+import net.minecraft.entity.boss.dragon.EnderDragonEntity;
+import net.minecraft.entity.boss.dragon.phase.PhaseType;
 import net.minecraft.entity.damage.DamageSource;
+import net.minecraft.item.ItemStack;
+import net.minecraft.item.Items;
+import net.minecraft.sound.SoundCategory;
+import net.minecraft.sound.SoundEvents;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Box;
+import net.minecraft.world.GameRules;
 import net.minecraft.entity.effect.StatusEffectInstance;
 import net.minecraft.entity.effect.StatusEffects;
 import net.minecraft.particle.ParticleTypes;
@@ -28,12 +40,23 @@ import java.util.Set;
 import java.util.UUID;
 
 /**
- * Santa's Parkour: cok oyunculu yaris. 3 checkpoint, dusunce son checkpoint'e donus, bitis sureleri kayitli
- * (config/christmasparty/parkour_records.txt). Oyuncular birbirine carpmaz (takim collision=NEVER), yani kimse
- * kimseyi engelleyemez. Ilk bitirenden sonra digerlerine 40 saniye kalir.
+ * Santa's Parkour: cok oyunculu yaris. 4 checkpoint, dusunce son checkpoint'e donus, bitis sureleri kayitli
+ * (config/christmasparty/parkour_records.txt). Oyuncular birbirine carpmaz (takim collision=NEVER) ama kartopuyla
+ * birbirini itebilir. Arkadan bir Ender Dragon kovalar: gectigi yerleri yikar, hizi en geri oyuncuya gore ayarlanir
+ * (lastik bant); ejderhanin onune dusen oyuncu yenilir. Ilk bitirenden sonra digerlerine 40 saniye kalir.
  */
 public final class SantasParkour implements Minigame {
-    private static final int DURATION_TICKS = 200 * 20;
+    private static final int DURATION_TICKS = 300 * 20;
+    private static final String DRAGON_TAG = "xmas_dragon";
+    /** Ejderha modelinin on yuzu entity yaw'inin tersine bakar; yanlis yone bakarsa 90 <-> -90 degistirin. */
+    private static final float DRAGON_YAW = 90f;
+    private static final int DRAGON_DELAY_TICKS = 15 * 20;
+    private static final double DRAGON_START_BEHIND = 27;
+    private static final int MAX_SNOWBALLS = 8;
+    private static final double KB_BASE = 0.40;
+    private static final double KB_PER_HIT = 0.05;
+    private static final int KB_MAX_HITS = 8;
+    private static final int CLEAR_Z = 11;
     private static final int AFTER_FIRST_FINISH_TICKS = 40 * 20;
     private static final String TEAM_NAME = "xmas_race";
     private static final int FALL_MARGIN = 12;
@@ -48,7 +71,16 @@ public final class SantasParkour implements Minigame {
     private final Map<UUID, Double> lastX = new HashMap<>();
     private final Set<String> teamMembers = new HashSet<>();
     private int deadlineTick = -1;
-
+    private final Set<UUID> eaten = new HashSet<>();
+    private final Map<UUID, Integer> hitsTaken = new HashMap<>();
+    private EnderDragonEntity dragon;
+    private double frontX;       // ejderhanin on kenari (mutlak x)
+    private double stopX;        // ejderhanin duracagi x
+    private int destroyedX;      // bu x'e kadar (dahil) yikildi
+    private double dragonY;
+    private boolean griefed;
+    private double dragonSpeed;
+    private double lastGap;
     @Override
     public String id() {
         return "santas_parkour";
@@ -61,7 +93,7 @@ public final class SantasParkour implements Minigame {
 
     @Override
     public String description() {
-        return "Koy meydanından Santa'nın atölyesine yarış! 3 checkpoint var, düşersen son checkpoint'ten devam edersin.";
+        return "Köy meydanından Santa'nın atölyesine yarış! Arkandan Ender Dragon kovalıyor, geçtiği yeri yıkıyor. Kartopuyla rakiplerini it!";
     }
 
     @Override
@@ -83,6 +115,7 @@ public final class SantasParkour implements Minigame {
     public void prepare(ServerWorld world) {
         ParkourRecords.load();
         ParkourBuilder.ensureBuilt(world);
+        removeStaleDragons(world);
     }
 
     // ---------------------------------------------------------------- konumlar
@@ -121,6 +154,12 @@ public final class SantasParkour implements Minigame {
     public void start(Round round) {
         resetState();
         ServerWorld w = round.world;
+        removeStaleDragons(w);
+        w.getGameRules().get(GameRules.DO_MOB_GRIEFING).set(false, round.server);
+        frontX = ParkourBuilder.PX + ParkourCourse.minX() - DRAGON_START_BEHIND + 7;
+        stopX = ParkourBuilder.PX + finishPlatform.minX() - 3;
+        destroyedX = (int) Math.floor(frontX);
+        dragonY = ParkourBuilder.PY + 3;
 
         Scoreboard sb = round.server.getScoreboard();
         Team team = sb.getTeam(TEAM_NAME);
@@ -136,6 +175,7 @@ public final class SantasParkour implements Minigame {
             Vec3d s = startSpawn(i++);
             p.changeGameMode(GameMode.ADVENTURE);
             p.getInventory().clear();
+            p.getInventory().setStack(0, new ItemStack(Items.SNOWBALL, MAX_SNOWBALLS));
             p.clearStatusEffects();
             p.setHealth(p.getMaxHealth());
             p.getHungerManager().setFoodLevel(20);
@@ -148,9 +188,24 @@ public final class SantasParkour implements Minigame {
             teamMembers.add(name);
         }
         Long best = ParkourRecords.overallBestMillis();
+        round.broadcast(Text.literal("Ejderha " + (DRAGON_DELAY_TICKS / 20) + " saniye sonra arkandan geliyor! Kartopuyla rakiplerini it.")
+                .formatted(Formatting.RED));
         round.broadcast(Text.literal("Hedef: Santa'nın atölyesi (doğuya doğru). Rekor: "
                 + (best == null ? "yok" : ParkourRecords.format(best) + " (" + ParkourRecords.overallBestHolder() + ")"))
                 .formatted(Formatting.AQUA));
+    }
+
+    private boolean racing(UUID id) {
+        return !finishTick.containsKey(id) && !left.contains(id) && !eaten.contains(id);
+    }
+
+    @Override
+    public void preTick(Round round) {
+        double px = ParkourBuilder.PX;
+        Box region = new Box(px + ParkourCourse.minX() - 30, ParkourBuilder.PY - 40, ParkourBuilder.PZ - 45,
+                px + ParkourCourse.maxX() + 30, ParkourBuilder.PY + 80, ParkourBuilder.PZ + 45);
+        SnowballHits.process(round, region, this::racing, KB_BASE, KB_PER_HIT, KB_MAX_HITS, hitsTaken, (a, v) -> {
+        });
     }
 
     @Override
@@ -159,7 +214,7 @@ public final class SantasParkour implements Minigame {
         int n = round.participants().size();
 
         for (UUID id : round.participants()) {
-            if (finishTick.containsKey(id) || left.contains(id)) continue;
+            if (!racing(id)) continue;
             ServerPlayerEntity p = round.player(id);
             if (p == null) {
                 left.add(id);
@@ -167,6 +222,13 @@ public final class SantasParkour implements Minigame {
             }
             Vec3d pos = p.getPos();
             lastX.put(id, pos.x);
+            if (round.ticks % 50 == 0 && p.getInventory().count(Items.SNOWBALL) < MAX_SNOWBALLS) {
+                p.getInventory().insertStack(new ItemStack(Items.SNOWBALL, 1));
+            }
+            if (pos.x < frontX + 1.0 && round.ticks > DRAGON_DELAY_TICKS) {
+                eat(round, p);
+                continue;
+            }
 
             if (onPad(pos, finishPlatform)) {
                 finishRace(round, p);
@@ -185,13 +247,15 @@ public final class SantasParkour implements Minigame {
             }
         }
 
+        tickDragon(round);
+
         // Bitis kosullari
         int remaining = 0;
         for (UUID id : round.participants()) {
-            if (!finishTick.containsKey(id) && !left.contains(id)) remaining++;
+            if (racing(id)) remaining++;
         }
         if (remaining == 0) {
-            round.requestFinish(finished > 0 ? "Herkes bitirdi" : "Herkes ayrıldı");
+            round.requestFinish(finished > 0 ? "Yarış bitti" : (eaten.isEmpty() ? "Herkes ayrıldı" : "Ejderha herkesi yedi"));
         } else if (deadlineTick > 0 && round.ticks >= deadlineTick) {
             round.requestFinish("İlk bitirenden sonra süre doldu");
         }
@@ -199,6 +263,10 @@ public final class SantasParkour implements Minigame {
 
     private void respawn(Round round, ServerPlayerEntity p, int reachedCount, boolean finished) {
         Vec3d r = respawnPoint(reachedCount, finished);
+        if (!finished && round.ticks > DRAGON_DELAY_TICKS && r.x < frontX + 1.5) {
+            eat(round, p);
+            return;
+        }
         p.setVelocity(Vec3d.ZERO);
         p.fallDistance = 0;
         p.teleport(round.world, r.x, r.y, r.z, -90f, 0f);
@@ -239,6 +307,124 @@ public final class SantasParkour implements Minigame {
         round.requestSync();
     }
 
+    private void eat(Round round, ServerPlayerEntity p) {
+        eaten.add(p.getUuid());
+        p.setVelocity(Vec3d.ZERO);
+        p.changeGameMode(GameMode.SPECTATOR);
+        round.sendTitle(p, Text.literal("EJDERHA SENİ YEDİ!").formatted(Formatting.DARK_RED, Formatting.BOLD),
+                Text.literal("CP " + Math.min(progress(p.getUuid()), checkpoints.size()) + "/" + checkpoints.size())
+                        .formatted(Formatting.GRAY));
+        round.broadcast(Text.literal(round.name(p.getUuid()) + " ejderhaya yem oldu!").formatted(Formatting.RED));
+        round.world.playSound(null, p.getX(), p.getY(), p.getZ(), SoundEvents.ENTITY_ENDER_DRAGON_GROWL,
+                SoundCategory.HOSTILE, 4f, 1f);
+        round.requestSync();
+    }
+
+    private void removeStaleDragons(ServerWorld w) {
+        Box all = new Box(ParkourBuilder.PX + ParkourCourse.minX() - 120, ParkourBuilder.PY - 60, ParkourBuilder.PZ - 120,
+                ParkourBuilder.PX + ParkourCourse.maxX() + 120, ParkourBuilder.PY + 120, ParkourBuilder.PZ + 120);
+        for (EnderDragonEntity d : w.getEntitiesByClass(EnderDragonEntity.class, all,
+                e -> e.getCommandTags().contains(DRAGON_TAG))) {
+            d.discard();
+        }
+        dragon = null;
+    }
+
+    private double courseYAt(double relX) {
+        for (Platform p : ParkourCourse.platforms()) {
+            if (p.maxX() >= relX) return p.cy();
+        }
+        return finishPlatform.cy();
+    }
+
+    private void tickDragon(Round round) {
+        ServerWorld w = round.world;
+        if (round.ticks < DRAGON_DELAY_TICKS) {
+            ensureDragon(w);
+            placeDragon(w);
+            return;
+        }
+        // En geri yarisan oyuncu
+        double rear = Double.MAX_VALUE;
+        for (UUID id : round.participants()) {
+            if (!racing(id)) continue;
+            ServerPlayerEntity p = round.player(id);
+            if (p != null) rear = Math.min(rear, p.getX());
+        }
+        if (rear == Double.MAX_VALUE) {
+            rear = frontX + 24;
+        }
+        lastGap = rear - frontX;
+        // Lastik bant: gap 24 -> 2.4 blok/sn; her ek blok +0.1; 1.7..5.0 araligi
+        double v = Math.max(1.7, Math.min(5.0, 2.4 + 0.10 * (lastGap - 24)));
+        dragonSpeed = v;
+        double prev = frontX;
+        frontX = Math.min(stopX, frontX + v / 20.0);
+
+        if (frontX > prev || round.ticks == DRAGON_DELAY_TICKS) {
+            if (!griefed) {
+                griefed = true;
+                ParkourBuilder.markDirty(w);
+                round.broadcast(Text.literal("EJDERHA GELİYOR! Koş!").formatted(Formatting.DARK_RED, Formatting.BOLD));
+                w.playSound(null, frontX, dragonY, ParkourBuilder.PZ, SoundEvents.ENTITY_ENDER_DRAGON_GROWL,
+                        SoundCategory.HOSTILE, 12f, 0.8f);
+            }
+            int target = (int) Math.floor(frontX);
+            int yLow = ParkourBuilder.PY - 8;
+            int yHigh = ParkourBuilder.PY + ParkourCourse.maxY() + 22;
+            while (destroyedX < target) {
+                destroyedX++;
+                for (int z = ParkourBuilder.PZ - CLEAR_Z; z <= ParkourBuilder.PZ + CLEAR_Z; z++) {
+                    for (int y = yLow; y <= yHigh; y++) {
+                        BlockPos bp = new BlockPos(destroyedX, y, z);
+                        if (!w.getBlockState(bp).isAir()) {
+                            w.setBlockState(bp, Blocks.AIR.getDefaultState(), 2);
+                        }
+                    }
+                }
+            }
+            if (round.ticks % 4 == 0) {
+                w.spawnParticles(net.minecraft.particle.ParticleTypes.EXPLOSION, frontX, dragonY, ParkourBuilder.PZ, 2,
+                        2.5, 2.5, 5.0, 0);
+                w.spawnParticles(net.minecraft.particle.ParticleTypes.LARGE_SMOKE, frontX, dragonY - 2,
+                        ParkourBuilder.PZ, 8, 2.0, 3.0, 5.0, 0.02);
+            }
+            if (round.ticks % 120 == 0) {
+                w.playSound(null, frontX, dragonY, ParkourBuilder.PZ, SoundEvents.ENTITY_ENDER_DRAGON_GROWL,
+                        SoundCategory.HOSTILE, 10f, 1f);
+            }
+        }
+        ensureDragon(w);
+        placeDragon(w);
+    }
+
+    private void ensureDragon(ServerWorld w) {
+        if (dragon != null && !dragon.isRemoved()) return;
+        EnderDragonEntity d = EntityType.ENDER_DRAGON.create(w);
+        if (d == null) return;
+        d.addCommandTag(DRAGON_TAG);
+        d.setNoGravity(true);
+        d.setInvulnerable(true);
+        d.setAiDisabled(true);
+        d.setPersistent();
+        try {
+            d.getPhaseManager().setPhase(PhaseType.HOVER);
+        } catch (RuntimeException ignored) {
+            // faz ayari kritik degil; pozisyon her tick elle verilir
+        }
+        d.refreshPositionAndAngles(frontX - 4, dragonY, ParkourBuilder.PZ, DRAGON_YAW, 0f);
+        w.spawnEntity(d);
+        dragon = d;
+    }
+
+    private void placeDragon(ServerWorld w) {
+        if (dragon == null || dragon.isRemoved()) return;
+        double targetY = ParkourBuilder.PY + courseYAt(frontX - ParkourBuilder.PX) + 3;
+        dragonY += (targetY - dragonY) * 0.08;
+        dragon.setVelocity(Vec3d.ZERO);
+        dragon.refreshPositionAndAngles(frontX - 4, dragonY, ParkourBuilder.PZ, DRAGON_YAW, 0f);
+    }
+
     @Override
     public boolean allowDamage(Round round, ServerPlayerEntity victim, DamageSource source, float amount) {
         return false;
@@ -275,12 +461,22 @@ public final class SantasParkour implements Minigame {
         if (t != null) {
             return ParkourRecords.format(t * 50L);
         }
+        if (eaten.contains(player)) {
+            return "ejderha yedi, CP " + Math.min(progress(player), checkpoints.size()) + "/" + checkpoints.size();
+        }
         return "bitiremedi, CP " + Math.min(progress(player), checkpoints.size()) + "/" + checkpoints.size();
     }
 
     @Override
     public List<Text> scoreboard(Round round) {
         List<Text> lines = new ArrayList<>();
+        if (round.ticks < DRAGON_DELAY_TICKS) {
+            lines.add(Text.literal("Ejderha: " + ((DRAGON_DELAY_TICKS - round.ticks + 19) / 20) + " sn sonra")
+                    .formatted(Formatting.DARK_RED));
+        } else {
+            lines.add(Text.literal("Ejderha arkanda: " + Math.max(0, (int) lastGap) + " blok")
+                    .formatted(lastGap < 12 ? Formatting.RED : Formatting.GOLD));
+        }
         if (deadlineTick > 0) {
             int left = Math.max(0, (deadlineTick - round.ticks + 19) / 20);
             lines.add(Text.literal("Son süre: " + left + " sn").formatted(Formatting.RED));
@@ -297,7 +493,7 @@ public final class SantasParkour implements Minigame {
         racing.sort(Comparator.<UUID>comparingInt(this::progress)
                 .thenComparingDouble(u -> lastX.getOrDefault(u, 0.0)).reversed());
         for (UUID u : racing) {
-            boolean gone = left.contains(u);
+            boolean gone = left.contains(u) || eaten.contains(u);
             Text name = Text.literal(round.name(u)).formatted(gone ? Formatting.DARK_GRAY : Formatting.GREEN);
             lines.add(name.copy().append(Text.literal("  CP " + Math.min(progress(u), checkpoints.size()) + "/"
                     + checkpoints.size()).formatted(Formatting.GRAY)));
@@ -317,6 +513,10 @@ public final class SantasParkour implements Minigame {
 
     @Override
     public void end(Round round) {
+        if (dragon != null) {
+            dragon.discard();
+        }
+        removeStaleDragons(round.world);
         removeTeam(round);
         ParkourRecords.save();
         resetState();
@@ -339,6 +539,12 @@ public final class SantasParkour implements Minigame {
         finishOrder.clear();
         left.clear();
         lastX.clear();
+        eaten.clear();
+        hitsTaken.clear();
+        dragon = null;
+        griefed = false;
+        dragonSpeed = 0;
+        lastGap = 0;
         deadlineTick = -1;
     }
 }

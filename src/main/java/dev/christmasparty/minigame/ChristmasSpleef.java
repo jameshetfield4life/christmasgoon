@@ -40,8 +40,8 @@ import java.util.UUID;
  * Belirli bir sureden sonra zemin kendiliginden cokmeye baslar ki round uzamasin.
  */
 public final class ChristmasSpleef implements Minigame {
-    private static final int DURATION_TICKS = 120 * 20;
-    private static final int CRUMBLE_START = 45 * 20;
+    private static final int DURATION_TICKS = 150 * 20;
+    private static final int CRUMBLE_START = 40 * 20;
     private static final int MAX_SNOWBALLS = 6;
     private static final int KILL_CREDIT_TICKS = 5 * 20;
     private static final double KB_BASE = 0.35;
@@ -69,7 +69,7 @@ public final class ChristmasSpleef implements Minigame {
 
     @Override
     public String description() {
-        return "Küreğinle rakiplerinin altındaki karı kır, kartopuyla it! Alt katmandan da düşen elenir. Son kalan kazanır.";
+        return "Küreğinle rakiplerinin altındaki karı kır, kartopuyla it! 3 katmanın hepsinden düşen elenir. Son kalan kazanır.";
     }
 
     @Override
@@ -172,7 +172,7 @@ public final class ChristmasSpleef implements Minigame {
 
         // Zemin cokmesi: saniyede bir, zamanla artan sayida rastgele kar blogu kaybolur.
         if (t >= CRUMBLE_START && t % 20 == 0) {
-            int count = 4 + (t - CRUMBLE_START) / 200;
+            int count = 8 + (t - CRUMBLE_START) / 80;
             crumble(round.world, count);
         }
 
