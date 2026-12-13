@@ -1,4 +1,4 @@
-# Christmas Party (Fabric 1.20.1) - Build 3
+# Christmas Party (Fabric 1.20.1) - Build 3.1
 
 Durum: GitHub Actions'ta derleniyor; oyunda test kullanici tarafindan yapiliyor.
 
@@ -48,7 +48,28 @@ JAR: build/libs/christmas-party-0.3.0-build3.jar  (-sources.jar'i kullanma)
   magarasi -> kuzey isiklari -> Santa'nin atolyesi. 3 checkpoint; dusersen son checkpoint'e doner. Oyuncular birbirine
   carpmaz. Ilk bitirenden sonra 40 sn. Sureler `config/christmasparty/parkour_records.txt` dosyasinda kalicidir.
 
+## Müzik sistemi (0.3.1)
+Sunucu ilk açılışta `config/christmasparty/music/` klasörünü oluşturur. İçine `.mp3` veya `.ogg` (Vorbis) at; sunucu
+~20 sn'de bir tarar (veya `/xmas music reload`). Şarkılar sırayla, **herkes aynı saniyede** duyacak şekilde çalar.
+Süre yalnızca sunucuda oyuncu varken ilerler. Dosya başına en fazla 30 MB; Opus-OGG ve diğer biçimler atlanır
+(`/xmas music list` atlananları gösterir).
+
+- Herkes: `/xmas music now`, `/xmas music list`
+- Op (izin seviyesi 2) veya LAN ev sahibi: `skip`, `previous`, `pause`, `resume`, `stop`, `play <no veya isim>`,
+  `repeat off|one|all` (varsayılan: all), `shuffle on|off`, `reload`
+- Oyuncu başına (istemci): `/xmusic volume 0-100`, `/xmusic mute`, `/xmusic unmute`, `/xmusic info`.
+  Ses = senin seviyen x Minecraft ANA ses. Vanilla müziği susturmak için oyun ayarlarında "Müzik" kaydırmasını 0 yap.
+- Nasıl çalışır: sunucu dosyayı oyunculara parça parça yollar (bant genişliği sınırlı, çalan şarkı öncelikli, sıradaki
+  şarkı arka planda önceden iner). İstemci şarkı **tamamen inince** sunucunun zaman çizelgesindeki konumdan başlar;
+  geç katılan biri şarkı inene kadar sessiz kalır (HUD'da "indiriliyor %" yazar).
+
 ## Changelog
+### 0.3.1-build3
+- Spleef: kar artık duvara kadar uzanıyor (kenar boşluğu düzeltildi), 3 katman, daha hızlı çökme.
+- Parkour: 60 platform / ~340 blok, 1x1 direkler, kaygan buz, 4 bloklu atlayışlar, 4 checkpoint; kartopuyla itme;
+  arkadan kovalayan Ender Dragon (hızı en geri oyuncuya göre ayarlanır, geçtiği yeri yıkar, önüne düşen yenilir).
+- Müzik sistemi (sunucu klasöründen herkese stream, op kontrolleri, istemci ses ayarı). Protokol 4.
+
 ### 0.3.0-build3
 - Snowball Fight: arena buyutuldu (yaricap 14 -> 20, 12 siper, 4 cukur); kartopu itmesi duzeltildi (vanilla
   kartopu oyuncuya 0 hasar verdigi icin hasar kancasi calismiyordu; artik sunucu kartopunun yolunu tarar).

@@ -1,5 +1,6 @@
 package dev.christmasparty.client;
 
+import dev.christmasparty.client.music.ClientMusic;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.font.TextRenderer;
 import net.minecraft.client.gui.DrawContext;
@@ -56,6 +57,10 @@ public final class PartyHud {
         for (Text t : lines) {
             context.drawTextWithShadow(font, t, x, ty, 0xFFFFFF);
             ty += font.fontHeight + 2;
+        }
+        String music = ClientMusic.hudLine();
+        if (music != null) {
+            context.drawTextWithShadow(font, Text.literal(music).formatted(Formatting.LIGHT_PURPLE), x, ty + 6, 0xFFFFFF);
         }
     }
 }

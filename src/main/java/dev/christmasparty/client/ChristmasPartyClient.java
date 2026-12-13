@@ -1,5 +1,6 @@
 package dev.christmasparty.client;
 
+import dev.christmasparty.client.music.ClientMusic;
 import dev.christmasparty.game.GameState;
 import dev.christmasparty.network.NetIds;
 import net.fabricmc.api.ClientModInitializer;
@@ -53,6 +54,7 @@ public class ChristmasPartyClient implements ClientModInitializer {
             });
         });
 
+        ClientMusic.init();
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> ClientState.reset());
         HudRenderCallback.EVENT.register(PartyHud::render);
     }

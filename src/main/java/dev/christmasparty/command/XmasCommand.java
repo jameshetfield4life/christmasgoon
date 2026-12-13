@@ -36,6 +36,7 @@ public final class XmasCommand {
                 .then(CommandManager.literal("leave")
                         .executes(ctx -> respond(ctx,
                                 GameManager.get().leave(ctx.getSource().getPlayerOrThrow()))))
+                .then(MusicCommand.node())
                 .then(CommandManager.literal("lobby")
                         .executes(ctx -> respond(ctx,
                                 GameManager.get().returnPlayerToLobby(ctx.getSource().getPlayerOrThrow())))));

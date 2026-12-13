@@ -2,6 +2,7 @@ package dev.christmasparty;
 
 import dev.christmasparty.command.XmasCommand;
 import dev.christmasparty.game.GameManager;
+import dev.christmasparty.music.MusicManager;
 import dev.christmasparty.network.NetIds;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
@@ -12,6 +13,7 @@ import net.fabricmc.fabric.api.networking.v1.PacketByteBufs;
 import net.fabricmc.fabric.api.networking.v1.ServerLoginConnectionEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerLoginNetworking;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.network.PacketByteBuf;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.text.Text;
@@ -50,13 +52,33 @@ public class ChristmasParty implements ModInitializer {
                     }
                 });
 
+        MusicManager music = MusicManager.get();
         ServerLifecycleEvents.SERVER_STARTED.register(game::onServerStarted);
+        ServerLifecycleEvents.SERVER_STARTED.register(music::onServerStarted);
         ServerLifecycleEvents.SERVER_STOPPING.register(game::onServerStopping);
+        ServerLifecycleEvents.SERVER_STOPPING.register(server -> music.onServerStopping());
         ServerTickEvents.START_SERVER_TICK.register(server -> game.preTick());
         ServerTickEvents.END_SERVER_TICK.register(server -> game.tick());
+        ServerTickEvents.END_SERVER_TICK.register(server -> {
+            try {
+                music.tick();
+            } catch (RuntimeException e) {
+                LOGGER.error("Müzik tick hatası", e);
+            }
+        });
 
-        ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> game.onJoin(handler.getPlayer()));
-        ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> game.onDisconnect(handler.getPlayer()));
+        ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
+            game.onJoin(handler.getPlayer());
+            music.onJoin();
+        });
+        ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
+            game.onDisconnect(handler.getPlayer());
+            music.onDisconnect(handler.getPlayer());
+        });
+        ServerPlayNetworking.registerGlobalReceiver(NetIds.MUSIC_REQUEST, (server, player, handler, buf, responseSender) -> {
+            long id = buf.readLong();
+            server.execute(() -> music.onRequest(player, id));
+        });
 
         // Lobide, arenalarda ve round katilimcilari icin hasar iptal edilir; minigame ozel mekanigi (itme) uygular.
         ServerLivingEntityEvents.ALLOW_DAMAGE.register((entity, source, amount) ->
@@ -65,6 +87,6 @@ public class ChristmasParty implements ModInitializer {
         CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) ->
                 XmasCommand.register(dispatcher));
 
-        LOGGER.info("Christmas Party yüklendi (Build 3: Snowball Fight, Christmas Spleef, Santa's Parkour).");
+        LOGGER.info("Christmas Party yüklendi (Build 3.1: Snowball Fight, Christmas Spleef, Santa's Parkour, müzik sistemi).");
     }
 }
